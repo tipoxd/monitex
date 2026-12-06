@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (gobierno del repositorio)
+
+- Ruleset recomendado para `main` (`.github/rulesets/main.json`) y script
+  `scripts/setup-github-protection.sh` para aplicarlo con token.
+- Runbook con errores comunes (checks de matriz, autoaprobación en solitario,
+  force push, evaluate) y plantilla de PR.
+
 ### Añadido (ejemplos de despliegue)
 
 - `deploy/linux/`: instalador systemd, Caddy/nginx y guía para VPS Linux.
