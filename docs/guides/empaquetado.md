@@ -92,6 +92,35 @@ runner Ubuntu 22.04.
 y `icon.ico` desde el mismo motivo del SVG (sin dependencias). Se usan en los
 `.deb`, la AppImage y el instalador de Windows.
 
+## Android (F6, experimental)
+
+APK arm64 generado **sin Gradle**: `scripts/package-android.sh` usa
+`cargo-ndk` + `aapt2` + `d8` + `zipalign` + `apksigner` del SDK. Necesita:
+
+```bash
+# JDK 21 y SDK/NDK (una vez)
+#   ~/Android/jdk21, ~/Android/Sdk
+#   sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+#              "ndk;27.0.12077973"
+#   rustup target add aarch64-linux-android
+#   cargo install cargo-ndk --locked
+
+scripts/package-android.sh
+# → dist/monitex-android-arm64.apk (firmado con keystore de depuración)
+```
+
+Detalles:
+
+- Entrada: `apps/monitex-mobile` (`cdylib`) exporta `android_main` y usa
+  `cpui::run`; la actividad es `dev.cpui.CpuiActivity` (NativeActivity con IME).
+- `packaging/android/`: manifiesto, glue Java de CPUI y recurso del icono.
+- El APK permite HTTP en claro (`usesCleartextTraffic`) para probar contra el
+  servidor de pruebas por LAN; en producción usar HTTPS.
+- En Android no se persiste la sesión (se vuelve a entrar) y `arm64-v8a` es la
+  única ABI empaquetada (Samsung A72 y prácticamente todos los móviles actuales).
+- Firma de depuración: Android avisará de "app desconocida" y Play Protect;
+  es normal al instalar por APK.
+
 ## Pendiente
 
 - **AppImage**: necesita binario portable (build en distro vieja o con
@@ -102,3 +131,5 @@ y `icon.ico` desde el mismo motivo del SVG (sin dependencias). Se usan en los
 - **macOS**: `.dmg` con `cargo-packager` en runner macOS (F5.2).
 - **Primera ejecución del workflow**: validar el YAML en el repo real y ajustar
   nombres de artefactos/NSIS si hiciera falta.
+- **Android en CI**: job con SDK/NDK (por ahora el APK se genera en local) y
+  `arm64-v8a` + `armeabi-v7a`; probar en dispositivo real y ver qué falla.

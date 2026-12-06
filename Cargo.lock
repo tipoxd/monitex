@@ -2169,6 +2169,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "monitex-mobile"
+version = "0.1.0"
+dependencies = [
+ "cpui",
+ "monitex-ui",
+]
+
+[[package]]
 name = "monitex-notify"
 version = "0.1.0"
 dependencies = [

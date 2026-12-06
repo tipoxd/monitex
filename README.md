@@ -107,6 +107,7 @@ cargo run -p monitex-server -- --db ./monitex.db --bind 127.0.0.1:8787 run
 ```bash
 scripts/package-linux.sh          # tar.gz (y .deb en Debian/Ubuntu con --deb)
 scripts/package-appimage.sh       # AppImage del escritorio
+scripts/package-android.sh        # APK (arm64) para Android, experimental
 ```
 
 En CI, `.github/workflows/release.yml` genera y publica al empujar un tag `v*`:

@@ -1,0 +1,16 @@
+[package]
+name = "monitex-mobile"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Entrada Android (NativeActivity) de Monitex"
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+cpui.workspace = true
+monitex-ui = { path = "../../crates/monitex-ui" }
+
+[lints.rust]
+unsafe_code = "allow"
