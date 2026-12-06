@@ -9,8 +9,17 @@ repository.workspace = true
 description = "Dominio puro de Monitex: tipos, reglas de negocio y marca. Sin IO."
 publish = false
 
+[dependencies]
+async-trait.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
 [build-dependencies]
 toml.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

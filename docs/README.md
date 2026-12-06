@@ -18,6 +18,7 @@ El **por qué / para qué / estado** vive en el vault de Obsidian
 | [architecture/security.md](architecture/security.md) | Autenticación, aislamiento y secretos |
 | [adr/](adr/) | Decisiones de arquitectura (inmutables) |
 | [guides/getting-started.md](guides/getting-started.md) | Levantar el proyecto desde cero |
+| [guides/uso-cli.md](guides/uso-cli.md) | Crear proyectos/monitores y chequear desde la CLI |
 | [guides/development.md](guides/development.md) | Flujo de trabajo, estilo y checklist de PR |
 | [guides/deployment.md](guides/deployment.md) | VPS, systemd, docker y UI remota |
 | [guides/renombrar.md](guides/renombrar.md) | Cambiar nombre y logo del producto |

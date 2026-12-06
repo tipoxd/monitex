@@ -4,7 +4,7 @@
 Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
 cae.
 
-> **Estado: F0 (base del proyecto).** El nombre y el logo son provisionales y
+> **Estado: F1 (motor de chequeos funcionando).** El nombre y el logo son provisionales y
 > se cambian en `branding.toml` + `assets/branding/` (ver
 > [docs/guides/renombrar.md](docs/guides/renombrar.md)).
 
@@ -14,8 +14,8 @@ cae.
 
 | Fase | Alcance |
 |---|---|
-| **F0** | Estructura, marca, documentación, ventana mínima con CPUI |
-| **F1** | Dominio, SQLite, motor de chequeos HTTP/TCP/heartbeat |
+| **F0** ✅ | Estructura, marca, documentación, ventana mínima con CPUI |
+| **F1** ✅ | Dominio, SQLite, motor de chequeos HTTP/TCP y CLI del servidor |
 | **F2** | Alertas Telegram + SMTP con outbox y reintentos |
 | **F3** | API `/api/v1`, autenticación, cuentas y planes |
 | **F4** | UI de escritorio completa (Linux primero) |
@@ -54,7 +54,16 @@ git clone <repo> monitex && cd monitex
 cargo run -p monitex-desktop
 ```
 
-Guía completa: [docs/guides/getting-started.md](docs/guides/getting-started.md).
+```bash
+# Servidor: proyectos, monitores y chequeos reales (F1)
+cargo run -p monitex-server -- --db ./monitex.db projects add --name "APIs Laravel"
+cargo run -p monitex-server -- --db ./monitex.db monitors add \
+  --project apis-laravel --name web --url https://example.com
+cargo run -p monitex-server -- --db ./monitex.db check
+```
+
+Guías: [empezar](docs/guides/getting-started.md) ·
+[CLI del servidor](docs/guides/uso-cli.md).
 
 ## Estructura
 

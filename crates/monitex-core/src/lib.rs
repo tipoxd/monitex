@@ -6,17 +6,38 @@
 //!
 //! - **Sin IO**: nada de `tokio`, `sqlx`, `reqwest`, `cpui`. Es lógica pura y
 //!   testeable en milisegundos.
-//! - **Reloj y azar inyectados**: los casos de uso reciben un trait [`Clock`]
-//!   para que los tests sean deterministas.
+//! - **Reloj inyectado**: los casos de uso reciben un [`Clock`] para que los
+//!   tests sean deterministas.
 //! - **Sin secretos**: este crate no conoce credenciales; viven cifradas en la
 //!   capa de almacenamiento.
+//! - **Puertos**: los traits que implementa la infraestructura
+//!   ([`Store`]) viven aquí, no en los crates de adaptadores.
 //!
 //! La estructura de crates y el porqué están en `docs/architecture/overview.md`
 //! y `docs/adr/0001-workspace-y-hexagonal.md`.
 
+pub mod account;
 pub mod branding;
+pub mod check;
+pub mod ids;
+pub mod incident;
+pub mod monitor;
+pub mod plan;
+pub mod project;
+pub mod repo;
+pub mod time;
+pub mod uptime;
 
+pub use account::Account;
 pub use branding::BRANDING;
+pub use check::{CheckResult, CheckSnapshot, ErrorKind, ProbeOutcome};
+pub use ids::{AccountId, ChannelId, CheckId, EventId, IncidentId, MonitorId, ProjectId};
+pub use incident::{Incident, IncidentEvent, IncidentEventKind, Transition, decide};
+pub use monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor, ValidationError};
+pub use plan::Plan;
+pub use project::{NewProject, Project, slugify};
+pub use repo::{MonitorFilter, StorageError, Store};
+pub use time::{Clock, SystemClock, Timestamp, format_duration_ms, format_timestamp};
 
 /// Versión semver del producto (la del workspace).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

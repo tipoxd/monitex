@@ -16,7 +16,10 @@
 resolver = "3"
 members = [
     "crates/monitex-core",
+    "crates/monitex-engine",
+    "crates/monitex-store",
     "apps/monitex-desktop",
+    "apps/monitex-server",
 ]
 
 [workspace.package]
@@ -32,12 +35,24 @@ repository = "https://github.com/monitex/monitex"
 # y su API todavía cambia entre versiones menores (ver docs/adr/0002).
 cpui = "=0.1.3"
 
-# Dependencias de build del núcleo (branding.toml).
-toml = "0.8"
+# Núcleo
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting"] }
 
-# Las dependencias de F1+ (tokio, sqlx, reqwest, axum, serde, tracing...)
-# se añaden aquí cuando se usan por primera vez: cargo avisa de las que no
-# tienen consumidor, y no queremos ruido de warnings en F0.
+# Servidor / motor
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+clap = { version = "4", features = ["derive", "env"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Build de branding
+toml = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
