@@ -114,10 +114,14 @@ Resultado en el servidor de pruebas:
   monitex-server --db ./monitex.db channels set-secret 2 --smtp-password "nueva"
   monitex-server --db ./monitex.db channels test 1
   ```
-- **Backups automáticos**: `scripts/backup.sh` (SQLite `.backup` +
-  `integrity_check` + retención 7) y unidades de usuario
+- **Backups automáticos**: `scripts/backup.sh` (API de backup de SQLite desde
+  Python + `PRAGMA integrity_check` + retención 7) y unidades de usuario
   `monitex-backup.service`/`.timer` (diario 03:15). `deploy/install-user.sh`
-  ya las instala y activa.
+  ya las instala y activa. **Requiere `python3`** (no el CLI `sqlite3`).
+
+Verificado en el servidor de pruebas: 5 logins fallidos seguidos →
+`429` con `Retry-After: 60`; `systemctl --user start monitex-backup` →
+`Result=success`, backup con `integrity_check = ok` y timer programado.
 - TLS/reverse proxy: pendiente para producción (Caddy/nginx + dominio; el
   servidor de pruebas es solo LAN sin TLS).
 

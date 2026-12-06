@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Backup consistente de la BD SQLite de Monitex (API .backup, no cp).
+# Backup consistente de la BD SQLite de Monitex usando la API de backup de
+# SQLite desde Python (no requiere el CLI `sqlite3`, solo python3).
 #
 #   scripts/backup.sh [ruta-al-db]
 #
@@ -19,12 +20,26 @@ mkdir -p "$DEST"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="$DEST/monitex-$STAMP.db"
 
-sqlite3 "$DB" ".backup '$OUT'"
+python3 - "$DB" "$OUT" <<'PY'
+import sqlite3
+import sys
+
+source_path, target_path = sys.argv[1], sys.argv[2]
+source = sqlite3.connect(source_path)
+target = sqlite3.connect(target_path)
+source.backup(target)  # API de backup en caliente de SQLite
+target.close()
+source.close()
+
+check = sqlite3.connect(target_path)
+result = check.execute("PRAGMA integrity_check").fetchone()[0]
+check.close()
+if result != "ok":
+    print(f"backup corrupto: {result}", file=sys.stderr)
+    sys.exit(1)
+PY
 chmod 600 "$OUT"
-if ! sqlite3 "$OUT" "PRAGMA integrity_check;" | grep -q ok; then
-    echo "backup corrupto: $OUT" >&2
-    exit 1
-fi
+
 # Retención: conserva las últimas KEEP copias.
 ls -1t "$DEST"/monitex-*.db 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
     rm -f "$old"

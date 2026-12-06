@@ -18,9 +18,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 - Rate limit de login (5 fallos/minuto por email, `429` + `Retry-After`).
 - Rotación de secretos de canal sin recrear: `channels set-secret`
   (`--bot-token` / `--smtp-password`), cifrado en BD.
-- Backups automáticos: `scripts/backup.sh` (`.backup`, `integrity_check`,
-  retención) + `monitex-backup.service`/`.timer` instalados por
-  `deploy/install-user.sh`.
+- Backups automáticos: `scripts/backup.sh` (API de backup de SQLite vía
+  `python3`, `PRAGMA integrity_check`, retención 7) + `monitex-backup.service`/
+  `.timer` instalados por `deploy/install-user.sh`; verificado en el servidor
+  de pruebas (`Result=success`, integridad ok, timer diario 03:15).
+- Rate limit de login verificado por LAN (401×5 → 429 + `Retry-After: 60`).
 - Runbooks de backup y rotación actualizados; docs de API con el rate limit.
 
 ### Añadido (F5.1 — CI de release e iconos)

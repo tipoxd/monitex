@@ -16,7 +16,8 @@ secretos quedan ilegibles). Guárdalos por separado y cifrados.
 
 ## 2. Backup automático (F5.2)
 
-`scripts/backup.sh` hace el backup consistente con retención:
+`scripts/backup.sh` hace el backup consistente con retención (usa la API de
+backup de SQLite desde `python3`; no hace falta el CLI `sqlite3`):
 
 ```bash
 scripts/backup.sh                       # BD por defecto del servicio de usuario
@@ -31,6 +32,14 @@ sistema: copia `deploy/monitex-backup.*` a `/etc/systemd/system/` y ajusta
 ## 2b. Backup manual (SQLite en caliente)
 
 Nunca copiar el `.db` con `cp` mientras corre: usa la API de backup de SQLite.
+
+```bash
+MONITEX_DB=/var/lib/monitex/monitex.db \
+MONITEX_BACKUP_DIR=/backup/monitex \
+scripts/backup.sh
+```
+
+Equivalente manual (si existe el CLI `sqlite3`):
 
 ```bash
 sqlite3 /var/lib/monitex/monitex.db ".backup '/backup/monitex-$(date +%F).db'"
