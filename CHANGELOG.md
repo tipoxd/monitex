@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (tarjetas móviles, 0.1.12)
+
+- El badge de estado y el botón **Detalle** tienen ancho reservado: quedan
+  siempre en la misma posición aunque el nombre o la URL sean largos.
+- En móvil la tarjeta usa dos filas: nombre + estado/detalle arriba y
+  proyecto · URL · intervalo abajo, con truncado a una línea.
+- Las tarjetas ya no desbordan el ancho de la pantalla.
+- Versión 0.1.12 / versionCode 14.
+
 ### Corregido (arrastre táctil, 0.1.11)
 
 - El arrastre de monitores solo se inicia desde el **asa** (icono de puntos) a

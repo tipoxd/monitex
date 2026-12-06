@@ -184,40 +184,89 @@ pub fn monitor_card(
                 });
             ui.tooltip(&drag_response, "Mantén y arrastra para mover de proyecto");
             handle = Some(drag_response);
-            status_dot(ui, monitor.last_check.as_ref());
-            if let Some(favicon) = favicon {
-                ui.image(favicon).size(20, 20);
-            } else {
-                ui.icon(type_icon);
-            }
-            ui.column().w(Sizing::FILL).gap(2).children(|ui| {
-                ui.text(&monitor.name);
-                ui.text(format_args!(
-                    "{} · {} · cada {}s",
-                    project_name, monitor.target, monitor.interval_s
-                ))
-                .text_sm()
-                .muted();
-            });
-            if !compact && let Some(last) = &monitor.last_check {
-                ui.column().gap(2).children(|ui| {
-                    let status = last
-                        .status_code
-                        .map(|code| format!(" · {code}"))
-                        .unwrap_or_default();
-                    ui.text(format_args!("{}{}", latency(last.latency_ms), status))
-                        .text_sm();
-                    ui.text(age(last.checked_at)).text_sm().muted();
+            if compact {
+                status_dot(ui, monitor.last_check.as_ref());
+                if let Some(favicon) = favicon {
+                    ui.image(favicon).size(20, 20);
+                } else {
+                    ui.icon(type_icon);
+                }
+                ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text(&monitor.name).truncate();
+                        ui.spacer();
+                        ui.row()
+                            .w(72.0)
+                            .justify_end()
+                            .children(|ui| badge_monitor(ui, monitor));
+                        if ui
+                            .button("Detalle")
+                            .small()
+                            .icon_only()
+                            .tooltip("Detalle")
+                            .w(40.0)
+                            .icon(IconName::ArrowRight)
+                            .clicked()
+                        {
+                            open = true;
+                        }
+                    });
+                    ui.text(format_args!(
+                        "{} · {} · cada {}s",
+                        project_name, monitor.target, monitor.interval_s
+                    ))
+                    .text_sm()
+                    .muted()
+                    .truncate();
                 });
-            }
-            badge_monitor(ui, monitor);
-            let detail = if compact {
-                ui.button("Detalle").small().icon_only().tooltip("Detalle")
             } else {
-                ui.button("Detalle").small()
-            };
-            if detail.icon(IconName::ArrowRight).clicked() {
-                open = true;
+                status_dot(ui, monitor.last_check.as_ref());
+                if let Some(favicon) = favicon {
+                    ui.image(favicon).size(20, 20);
+                } else {
+                    ui.icon(type_icon);
+                }
+                ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                    ui.text(&monitor.name).truncate();
+                    ui.text(format_args!(
+                        "{} · {} · cada {}s",
+                        project_name, monitor.target, monitor.interval_s
+                    ))
+                    .text_sm()
+                    .muted()
+                    .truncate();
+                });
+                if let Some(last) = &monitor.last_check {
+                    ui.column().w(104).gap(2).items_end().children(|ui| {
+                        let status = last
+                            .status_code
+                            .map(|code| format!(" · {code}"))
+                            .unwrap_or_default();
+                        ui.text(format_args!("{}{}", latency(last.latency_ms), status))
+                            .text_sm();
+                        ui.text(age(last.checked_at)).text_sm().muted();
+                    });
+                }
+                ui.row()
+                    .w(164.0)
+                    .gap(6)
+                    .items_center()
+                    .justify_end()
+                    .children(|ui| {
+                        ui.row()
+                            .w(76.0)
+                            .justify_end()
+                            .children(|ui| badge_monitor(ui, monitor));
+                        if ui
+                            .button("Detalle")
+                            .small()
+                            .w(72.0)
+                            .icon(IconName::ArrowRight)
+                            .clicked()
+                        {
+                            open = true;
+                        }
+                    });
             }
             open
         });
