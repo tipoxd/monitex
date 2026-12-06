@@ -95,7 +95,7 @@ impl MonitexApp {
                                     .muted();
                             } else {
                                 ui.text(
-                                    "El token se guarda en ~/.config/monitex/session.json (0600).",
+                                    "La sesión se guarda de forma local y segura en este dispositivo.",
                                 )
                                 .text_sm()
                                 .muted();
@@ -1708,6 +1708,12 @@ impl MonitexApp {
                     {
                         action = Some(Action::Logout);
                     }
+                    ui.text(format_args!(
+                        "Monitex v{} · actualizaciones automáticas activas",
+                        monitex_core::VERSION
+                    ))
+                    .text_sm()
+                    .muted();
                 });
             });
         }

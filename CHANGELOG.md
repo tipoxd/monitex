@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (versión visible, 0.1.5)
+
+- La pantalla **Cuenta** muestra `Monitex v0.1.5` y el estado de las
+  actualizaciones automáticas; el login ya no menciona rutas internas.
+- Release 0.1.5 para probar el flujo completo de actualización in-app en Android
+  (misma clave estable que 0.1.4).
+
 ### Corregido (actualización Android)
 
 - Cada release se firmaba con una clave nueva (keystore generado en cada runner),
