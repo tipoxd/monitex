@@ -19,7 +19,7 @@ time.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-png = "0.17"
+png = "0.18"
 
 [lints]
 workspace = true
