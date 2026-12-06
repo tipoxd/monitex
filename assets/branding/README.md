@@ -6,8 +6,10 @@ Assets de marca **provisionales** (nombre y logo se cambian en F5).
 |---|---|
 | `logo.svg` | Logo sobre fondo claro |
 | `logo-dark.svg` | Logo sobre fondo oscuro |
-| `icon-1024.png` | Pendiente (F5): fuente para iconos de instaladores |
-| `icon.ico`, `icon.icns`, pngs 128/256/512 | Pendiente (F5): los genera `cargo xtask icons` |
+| `icon-1024.png` | Fuente para iconos de instaladores (generado por `scripts/make-icon.py`) |
+| `icons/{128,256,512}.png` | Iconos para `.deb`/AppImage |
+| `icon.ico` | Icono de Windows (PNG embebido, 256 px) |
+| `icon.icns` | Pendiente (macOS, F5.2) |
 
 Reglas:
 

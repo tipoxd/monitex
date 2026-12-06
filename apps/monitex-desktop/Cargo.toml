@@ -20,3 +20,23 @@ cpui.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.packager]
+product-name = "Monitex"
+identifier = "dev.monitex.app"
+description = "Panel de uptime self-hosted o en la nube"
+long-description = """
+Monitex vigila APIs, sitios web y proyectos y avisa por Telegram o email cuando
+algo se cae. Esta es la app de escritorio; se conecta a tu servidor Monitex
+(self-hosted o cloud).
+"""
+authors = ["Glicht8k"]
+category = "Utility"
+icons = [
+    "../../assets/branding/icon-1024.png",
+    "../../assets/branding/icons/128x128.png",
+    "../../assets/branding/icons/256x256.png",
+    "../../assets/branding/icons/512x512.png",
+    "../../assets/branding/icon.ico",
+]
+before-packaging-command = "cargo build --release -p monitex-desktop"
