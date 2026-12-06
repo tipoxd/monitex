@@ -5,6 +5,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F6 — APK Android)
+
+- `apps/monitex-mobile`: entrada Android (`android_main` + `cpui::run`),
+  `cdylib` con los targets Android.
+- `packaging/android/`: manifiesto (NativeActivity `dev.cpui.CpuiActivity`),
+  glue Java de CPUI e icono.
+- `scripts/package-android.sh`: APK arm64 sin Gradle (cargo-ndk + aapt2 + d8 +
+  zipalign + apksigner); firma de depuración.
+- Sesión no persistente en Android (se vuelve a entrar) y HTTP en claro
+  habilitado para el servidor de pruebas por LAN.
+
 ### Añadido (mover monitores arrastrando)
 
 - Cada monitor muestra el icono de su tipo de página (Globe/Server/Zap).

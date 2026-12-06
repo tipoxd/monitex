@@ -23,6 +23,7 @@ members = [
     "crates/monitex-store",
     "crates/monitex-ui",
     "apps/monitex-desktop",
+    "apps/monitex-mobile",
     "apps/monitex-server",
 ]
 
