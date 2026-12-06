@@ -25,14 +25,28 @@ llegar. Si un secreto no descifra, el canal aparece como `failed` en la UI
 
 ## 2. Token del bot de Telegram
 
-1. BotFather → `/revoke` → token nuevo.
-2. Canales → Telegram → editar token → **Enviar prueba**.
-3. Revocar el token viejo en BotFather.
+Con la CLI (no hace falta borrar el canal, F5.2):
+
+```bash
+# 1. BotFather → /revoke y copia el token nuevo.
+# 2. Rótalo en el canal:
+monitex-server --db ./monitex.db channels set-secret <id> --bot-token "123456:NUEVO"
+# 3. Prueba real:
+monitex-server --db ./monitex.db channels test <id>
+```
+
+También se puede recrear el canal desde la UI (borrar + crear).
 
 ## 3. Contraseña SMTP
 
-Cambiar en el proveedor, actualizar el canal y probar. Si el proveedor exige
-app-password, usar esa (nunca la del usuario).
+Cambiar en el proveedor y rotarla en el canal:
+
+```bash
+monitex-server --db ./monitex.db channels set-secret <id> --smtp-password "nueva"
+monitex-server --db ./monitex.db channels test <id>
+```
+
+Si el proveedor exige app-password, usar esa (nunca la del usuario).
 
 ## 4. Tokens de sesión (usuarios)
 

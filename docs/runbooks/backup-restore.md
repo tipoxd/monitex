@@ -14,7 +14,21 @@ secretos. Todo lo demás se regenera.
 Sin la clave maestra, el backup de la BD no sirve para recuperar canales (los
 secretos quedan ilegibles). Guárdalos por separado y cifrados.
 
-## 2. Backup consistente (SQLite en caliente)
+## 2. Backup automático (F5.2)
+
+`scripts/backup.sh` hace el backup consistente con retención:
+
+```bash
+scripts/backup.sh                       # BD por defecto del servicio de usuario
+MONITEX_DB=/var/lib/monitex/monitex.db scripts/backup.sh
+```
+
+`deploy/install-user.sh` instala `~/.local/bin/monitex-backup` y el timer
+`monitex-backup.timer` (diario 03:15, con `Persistent=true`). En systemd de
+sistema: copia `deploy/monitex-backup.*` a `/etc/systemd/system/` y ajusta
+`ExecStart`.
+
+## 2b. Backup manual (SQLite en caliente)
 
 Nunca copiar el `.db` con `cp` mientras corre: usa la API de backup de SQLite.
 

@@ -12,6 +12,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod rate_limit;
 pub mod routes;
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ use axum::Router;
 use axum::routing::{get, patch, post};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
+use rate_limit::LoginLimiter;
 
 /// Estado compartido de la API.
 #[derive(Debug, Clone)]
@@ -31,6 +33,8 @@ pub struct AppState {
     pub store: SqliteStore,
     /// Cifrador de secretos de canales.
     pub cipher: Arc<Cipher>,
+    /// Limitador de intentos de login.
+    pub login_limiter: Arc<LoginLimiter>,
 }
 
 impl AppState {
@@ -39,6 +43,7 @@ impl AppState {
         Self {
             store,
             cipher: Arc::new(cipher),
+            login_limiter: Arc::new(LoginLimiter::new()),
         }
     }
 }

@@ -37,6 +37,12 @@ pub enum ApiError {
     /// Falla al contactar un servicio externo (Telegram/SMTP).
     #[error("{0}")]
     BadGateway(String),
+    /// Demasiados intentos de login.
+    #[error("demasiados intentos: espera {retry_after_s} s")]
+    TooManyRequests {
+        /// Segundos de espera.
+        retry_after_s: u64,
+    },
     /// Error inesperado.
     #[error("{0}")]
     Internal(String),
@@ -89,6 +95,7 @@ impl ApiError {
             Self::PlanLimit { .. } => (StatusCode::PAYMENT_REQUIRED, "plan_limit"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::BadGateway(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
+            Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -133,6 +140,14 @@ impl IntoResponse for ApiError {
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = %body.message, "error interno de la API");
         }
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Self::TooManyRequests { retry_after_s } = &self
+            && let Ok(value) = axum::http::HeaderValue::from_str(&retry_after_s.to_string())
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, value);
+        }
+        response
     }
 }

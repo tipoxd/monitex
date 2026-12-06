@@ -86,6 +86,10 @@ Linux, Windows y macOS (soportados) y Android/iOS (experimental en CPUI 0.1.x).
 La UI se aísla en `monitex-ui` para poder cambiarla sin tocar el motor
 (ver [ADR 0002](../adr/0002-cpui-como-ui.md)).
 
+CPUI se vendoriza en `vendor/cpui` con un parche mínimo de portapapeles (su
+ventana X11 era `InputOnly` sin mapear y KWin/Wayland rechazaba el paste); se
+aplica con `[patch.crates-io]`. Ver `vendor/cpui/README.md`.
+
 ## 6. Estado actual
 
 | Fase | Alcance | Estado |

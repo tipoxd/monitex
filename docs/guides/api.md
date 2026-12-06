@@ -29,7 +29,8 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/auth/login \
 - Contraseñas con **argon2id**; tokens opacos de 32 bytes y en BD solo su
   **SHA-256**.
 - Sesiones de **30 días**; `POST /auth/logout` revoca el token en el acto.
-- Rate limit de login y refresh tokens: pendientes de hardening (F8).
+- Rate limit de login: 5 fallos/minuto por email → `429` + `Retry-After`
+  (F5.2). Refresh tokens sigue pendiente.
 
 ## Endpoints
 

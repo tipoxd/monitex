@@ -25,13 +25,18 @@ else
     echo "env existente: $ENV_FILE (no se toca)"
 fi
 
+install -m 755 "$HERE/../scripts/backup.sh" "$HOME/.local/bin/monitex-backup"
 install -m 644 "$HERE/monitex-user.service" "$HOME/.config/systemd/user/monitex.service"
+install -m 644 "$HERE/monitex-backup.service" "$HOME/.config/systemd/user/monitex-backup.service"
+install -m 644 "$HERE/monitex-backup.timer" "$HOME/.config/systemd/user/monitex-backup.timer"
 "$HOME/.local/bin/monitex-server" --db "$DB_PATH" db init >/dev/null
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 systemctl --user daemon-reload
 systemctl --user enable --now monitex
+systemctl --user enable --now monitex-backup.timer
 sleep 1
-systemctl --user status --no-pager | head -6
+systemctl --user status --no-pager monitex | head -6
+systemctl --user list-timers monitex-backup.timer --no-pager | head -3
 echo "health:"
 curl -s --max-time 5 "http://127.0.0.1:$(echo "$BIND" | sed 's/.*://')/api/v1/health" || true
 echo

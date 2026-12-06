@@ -5,6 +5,24 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (portapapeles en Linux/Wayland)
+
+- Ctrl+V no pegaba nada: CPUI 0.1.3 crea su ventana X11 de portapapeles como
+  `InputOnly` sin mapear, y KWin/XWayland rechaza `ConvertSelection` desde
+  ventanas no mapeadas (devolvía `None`). Se vendoriza CPUI 0.1.3 con un parche
+  mínimo (ventana `InputOutput` 1×1 mapeada) en `vendor/cpui`, aplicado vía
+  `[patch.crates-io]`. Ver `vendor/cpui/README.md`.
+
+### Añadido (F5.2 — endurecimiento)
+
+- Rate limit de login (5 fallos/minuto por email, `429` + `Retry-After`).
+- Rotación de secretos de canal sin recrear: `channels set-secret`
+  (`--bot-token` / `--smtp-password`), cifrado en BD.
+- Backups automáticos: `scripts/backup.sh` (`.backup`, `integrity_check`,
+  retención) + `monitex-backup.service`/`.timer` instalados por
+  `deploy/install-user.sh`.
+- Runbooks de backup y rotación actualizados; docs de API con el rate limit.
+
 ### Añadido (F5.1 — CI de release e iconos)
 
 - Generador de iconos sin dependencias (`scripts/make-icon.py`): PNG 128/256/512,

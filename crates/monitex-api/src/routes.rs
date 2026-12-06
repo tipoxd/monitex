@@ -60,17 +60,25 @@ pub async fn health() -> Json<HealthResponse> {
 /// `POST /api/v1/auth/login`.
 ///
 /// # Errores
-/// 401 si el email no existe o la contraseña no coincide.
+/// 401 si el email no existe o la contraseña no coincide; 429 si hay demasiados
+/// intentos fallidos seguidos para ese email.
 pub async fn login(
     State(state): State<AppState>,
     Json(payload): Json<LoginRequest>,
 ) -> JsonResult<LoginResponse> {
+    let key = payload.email.trim().to_ascii_lowercase();
+    if let Err(retry_after_s) = state.login_limiter.check(&key) {
+        return Err(ApiError::TooManyRequests { retry_after_s });
+    }
     let Some((user, password_hash)) = state.store.user_credentials(&payload.email).await? else {
+        state.login_limiter.record_failure(&key);
         return Err(ApiError::unauthorized());
     };
     if !verify_password(&payload.password, &password_hash) {
+        state.login_limiter.record_failure(&key);
         return Err(ApiError::unauthorized());
     }
+    state.login_limiter.reset(&key);
     let account = state.store.account(user.account_id).await?;
     let token = generate_token();
     let token_hash = hash_token(&token);
