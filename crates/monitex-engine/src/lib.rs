@@ -1,0 +1,504 @@
+//! # monitex-engine
+//!
+//! Motor de chequeos: ejecuta probes, persiste resultados y aplica la máquina
+//! de incidentes del dominio.
+//!
+//! - [`Probe`]: puerto de ejecución (HTTP, TCP); inyectable para tests.
+//! - [`Engine`]: orquesta probe → store → [`monitex_core::decide`].
+//! - [`Engine::run_forever`]: scheduler 24/7 con jitter y concurrencia limitada.
+//!
+//! Diseño y reglas: `docs/architecture/engine.md`.
+
+pub mod probe;
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+
+use monitex_core::check::{CheckResult, ErrorKind};
+use monitex_core::ids::MonitorId;
+use monitex_core::incident::{IncidentEvent, IncidentEventKind, Transition, decide};
+use monitex_core::monitor::{Monitor, MonitorKind};
+use monitex_core::repo::{MonitorFilter, StorageError, Store};
+use monitex_core::time::{Clock, Timestamp};
+use tokio::sync::Semaphore;
+
+pub use probe::{Probe, Probes};
+
+/// Errores del motor.
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    /// Falla de persistencia.
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
+/// Chequeos simultáneos máximos en `run_forever`.
+const MAX_IN_FLIGHT: usize = 32;
+/// Cada cuánto se recargan monitores/proyectos en `run_forever`.
+const REFRESH_MS: Timestamp = 60_000;
+
+/// Resultado de un chequeo, listo para mostrar/loguear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckReport {
+    /// Monitor chequeado.
+    pub monitor_id: MonitorId,
+    /// Nombre del monitor.
+    pub name: String,
+    /// ¿OK?
+    pub ok: bool,
+    /// Latencia.
+    pub latency_ms: u32,
+    /// Status HTTP.
+    pub status_code: Option<u16>,
+    /// Fallo clasificado.
+    pub error: Option<ErrorKind>,
+    /// Transición de incidente provocada.
+    pub transition: Transition,
+}
+
+/// Motor de chequeos.
+#[derive(Debug, Clone)]
+pub struct Engine<S: Store, P: Probe, C: Clock> {
+    store: S,
+    probe: P,
+    clock: C,
+}
+
+impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
+    /// Crea un motor con almacenamiento, probe y reloj.
+    pub fn new(store: S, probe: P, clock: C) -> Self {
+        Self {
+            store,
+            probe,
+            clock,
+        }
+    }
+
+    /// Acceso al almacenamiento (para la CLI y tests).
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
+    /// Monitores que este motor puede ejecutar hoy.
+    ///
+    /// Los `heartbeat` necesitan la API (F3), así que se excluyen para no
+    /// generar falsos incidentes.
+    pub async fn list_checkable(&self) -> Result<Vec<Monitor>, EngineError> {
+        let mut monitors = self.store.list_monitors(&MonitorFilter::enabled()).await?;
+        monitors.retain(|monitor| monitor.kind != MonitorKind::Heartbeat);
+        Ok(monitors)
+    }
+
+    /// Ejecuta un chequeo de un monitor y persiste el resultado.
+    ///
+    /// # Errores
+    /// Devuelve [`EngineError::Storage`] si no se puede persistir.
+    pub async fn check_monitor(&self, monitor: &Monitor) -> Result<CheckReport, EngineError> {
+        let checked_at = self.clock.now();
+        let outcome = self.probe.check(monitor).await;
+        let result = CheckResult {
+            monitor_id: monitor.id,
+            checked_at,
+            ok: outcome.ok,
+            latency_ms: outcome.latency_ms,
+            status_code: outcome.status_code,
+            error_kind: outcome.error,
+            tls_days: None,
+        };
+        self.store.insert_check(&result).await?;
+
+        let recent = self.store.recent_checks(monitor.id, 10).await?;
+        let open = self.store.find_open_incident(monitor.id).await?;
+        let transition = decide(monitor, open.as_ref(), &recent, checked_at);
+
+        match &transition {
+            Transition::Open { cause } => {
+                let incident = self
+                    .store
+                    .insert_incident(monitor.id, *cause, checked_at)
+                    .await?;
+                self.store
+                    .insert_event(
+                        incident.id,
+                        &IncidentEvent {
+                            kind: IncidentEventKind::Opened,
+                            message: None,
+                            created_at: checked_at,
+                        },
+                    )
+                    .await?;
+                tracing::warn!(
+                    monitor = %monitor.name,
+                    incident = %incident.id,
+                    cause = %cause.map(ErrorKind::as_str).unwrap_or("desconocido"),
+                    "incidente abierto"
+                );
+            }
+            Transition::Resolve { failed_for_ms } => {
+                if let Some(incident) = &open {
+                    self.store.resolve_incident(incident.id, checked_at).await?;
+                    self.store
+                        .insert_event(
+                            incident.id,
+                            &IncidentEvent {
+                                kind: IncidentEventKind::Resolved,
+                                message: None,
+                                created_at: checked_at,
+                            },
+                        )
+                        .await?;
+                    tracing::info!(
+                        monitor = %monitor.name,
+                        incident = %incident.id,
+                        duracion = %monitex_core::format_duration_ms(*failed_for_ms),
+                        "incidente resuelto"
+                    );
+                }
+            }
+            Transition::NoChange => {}
+        }
+
+        Ok(CheckReport {
+            monitor_id: monitor.id,
+            name: monitor.name.clone(),
+            ok: result.ok,
+            latency_ms: result.latency_ms,
+            status_code: result.status_code,
+            error: result.error_kind,
+            transition,
+        })
+    }
+
+    /// Un pase de chequeos secuencial sobre todos los monitores ejecutables.
+    ///
+    /// # Errores
+    /// Devuelve [`EngineError`] si falla la persistencia.
+    pub async fn run_once(&self) -> Result<Vec<CheckReport>, EngineError> {
+        let mut reports = Vec::new();
+        for monitor in self.list_checkable().await? {
+            reports.push(self.check_monitor(&monitor).await?);
+        }
+        Ok(reports)
+    }
+
+    /// Bucle 24/7: agenda cada monitor según su intervalo.
+    ///
+    /// Usa un único scheduler (heap de próximos chequeos) con jitter inicial y
+    /// un semáforo de concurrencia, tal como describe
+    /// `docs/architecture/engine.md`.
+    ///
+    /// # Errores
+    /// Devuelve [`EngineError`] si falla la carga inicial de monitores.
+    pub async fn run_forever(&self) -> Result<(), EngineError> {
+        let mut heap: BinaryHeap<Reverse<(Timestamp, i64)>> = BinaryHeap::new();
+        let mut monitors: HashMap<i64, Monitor> = HashMap::new();
+        let mut next_refresh: Timestamp = 0;
+        let semaphore = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+
+        loop {
+            let now = self.clock.now();
+            if now >= next_refresh {
+                let latest = self.list_checkable().await?;
+                let mut fresh = HashMap::new();
+                for monitor in latest {
+                    let id = monitor.id.as_i64();
+                    if !monitors.contains_key(&id) {
+                        heap.push(Reverse((now + jitter_ms(&monitor, now), id)));
+                    }
+                    fresh.insert(id, monitor);
+                }
+                monitors = fresh;
+                next_refresh = now + REFRESH_MS;
+                tracing::debug!(monitores = monitors.len(), "agenda recargada");
+            }
+
+            let Some(&Reverse((due, id))) = heap.peek() else {
+                tokio::time::sleep(Duration::from_millis(REFRESH_MS as u64)).await;
+                continue;
+            };
+
+            if due > now {
+                let wake = due.min(next_refresh);
+                let wait_ms = (wake - now).max(1) as u64;
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                continue;
+            }
+
+            heap.pop();
+            let Some(monitor) = monitors.get(&id).cloned() else {
+                continue;
+            };
+            let next_due = now + i64::from(monitor.interval_s) * 1_000;
+            heap.push(Reverse((next_due, id)));
+
+            let permit = match semaphore.clone().acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => break,
+            };
+            let engine = self.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                match engine.check_monitor(&monitor).await {
+                    Ok(report) => log_report(&report),
+                    Err(error) => {
+                        tracing::error!(monitor = %monitor.name, %error, "no se pudo registrar el chequeo");
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Jitter determinista (no criptográfico) para repartir chequeos.
+fn jitter_ms(monitor: &Monitor, now: Timestamp) -> Timestamp {
+    let interval_ms = i64::from(monitor.interval_s) * 1_000;
+    let max = (interval_ms / 10).max(1) as u64;
+    let seed = (now as u64) ^ (monitor.id.as_i64() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    i64::try_from(seed % max).unwrap_or(0)
+}
+
+fn log_report(report: &CheckReport) {
+    if report.ok {
+        tracing::info!(
+            monitor = %report.name,
+            id = %report.monitor_id,
+            latency_ms = report.latency_ms,
+            status = ?report.status_code,
+            "chequeo OK"
+        );
+    } else {
+        tracing::warn!(
+            monitor = %report.name,
+            id = %report.monitor_id,
+            error = %report.error.map(ErrorKind::as_str).unwrap_or("desconocido"),
+            "chequeo FALLIDO"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use monitex_core::check::ProbeOutcome;
+    use monitex_core::ids::AccountId;
+    use monitex_core::incident::Transition;
+    use monitex_core::monitor::{HttpMethod, NewMonitor};
+    use monitex_core::plan::Plan;
+    use monitex_core::project::NewProject;
+    use monitex_core::time::Timestamp;
+    use monitex_store::SqliteStore;
+
+    #[derive(Debug, Clone, Default)]
+    struct FakeClock {
+        now: Arc<AtomicI64>,
+    }
+
+    impl FakeClock {
+        fn new(start: Timestamp) -> Self {
+            Self {
+                now: Arc::new(AtomicI64::new(start)),
+            }
+        }
+
+        fn advance(&self, millis: Timestamp) {
+            self.now.fetch_add(millis, Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Timestamp {
+            self.now.load(Ordering::SeqCst)
+        }
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct ScriptedProbe {
+        queue: Arc<Mutex<Vec<ProbeOutcome>>>,
+    }
+
+    impl ScriptedProbe {
+        fn with(outcomes: Vec<ProbeOutcome>) -> Self {
+            Self {
+                queue: Arc::new(Mutex::new(outcomes)),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Probe for ScriptedProbe {
+        async fn check(&self, _monitor: &Monitor) -> ProbeOutcome {
+            let mut queue = self.queue.lock().expect("lock");
+            if queue.is_empty() {
+                ProbeOutcome::success(10, Some(200))
+            } else {
+                queue.remove(0)
+            }
+        }
+    }
+
+    async fn fixture() -> (
+        SqliteStore,
+        Monitor,
+        FakeClock,
+        Engine<SqliteStore, ScriptedProbe, FakeClock>,
+    ) {
+        let store = SqliteStore::open_in_memory().await.expect("store");
+        store.migrate().await.expect("migrate");
+        let account = store.bootstrap().await.expect("account");
+        let project = store
+            .create_project(&NewProject {
+                account_id: account.id,
+                name: "APIs Laravel".into(),
+                slug: "apis-laravel".into(),
+                color: None,
+            })
+            .await
+            .expect("project");
+        let monitor = store
+            .create_monitor(&NewMonitor {
+                account_id: account.id,
+                project_id: project.id,
+                name: "api-pagos".into(),
+                kind: MonitorKind::Http,
+                target: "https://api.ejemplo.com/health".into(),
+                method: HttpMethod::Get,
+                headers: vec![],
+                expected_status: Some(200),
+                keyword: None,
+                interval_s: 60,
+                timeout_ms: 10_000,
+                retries_down: 2,
+                retries_up: 1,
+                enabled: true,
+            })
+            .await
+            .expect("monitor");
+        let probe = ScriptedProbe::with(vec![
+            ProbeOutcome::failure(ErrorKind::Timeout, 500, None),
+            ProbeOutcome::failure(ErrorKind::Connect, 400, None),
+            ProbeOutcome::success(120, Some(200)),
+        ]);
+        let clock = FakeClock::new(1_000);
+        let engine = Engine::new(store.clone(), probe, clock.clone());
+        (store, monitor, clock, engine)
+    }
+
+    #[tokio::test]
+    async fn abre_y_resuelve_incidente() {
+        let (store, monitor, clock, engine) = fixture().await;
+
+        let first = engine.check_monitor(&monitor).await.expect("check 1");
+        assert!(!first.ok);
+        assert_eq!(first.transition, Transition::NoChange);
+        assert!(
+            store
+                .find_open_incident(monitor.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let second = engine.check_monitor(&monitor).await.expect("check 2");
+        assert!(matches!(second.transition, Transition::Open { .. }));
+
+        let open = store
+            .find_open_incident(monitor.id)
+            .await
+            .unwrap()
+            .expect("incidente abierto");
+        assert_eq!(open.cause, Some(ErrorKind::Connect));
+
+        clock.advance(30_000);
+        let third = engine.check_monitor(&monitor).await.expect("check 3");
+        assert!(third.ok);
+        assert_eq!(
+            third.transition,
+            Transition::Resolve {
+                failed_for_ms: 30_000
+            }
+        );
+        assert!(
+            store
+                .find_open_incident(monitor.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_once_respeta_monitores_activos() {
+        let (_store, monitor, _clock, engine) = fixture().await;
+        let reports = engine.run_once().await.expect("run_once");
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].monitor_id, monitor.id);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_no_genera_incidentes() {
+        let store = SqliteStore::open_in_memory().await.expect("store");
+        store.migrate().await.expect("migrate");
+        let account = store.bootstrap().await.expect("account");
+        let project = store
+            .create_project(&NewProject {
+                account_id: account.id,
+                name: "Crons".into(),
+                slug: "crons".into(),
+                color: None,
+            })
+            .await
+            .expect("project");
+        store
+            .create_monitor(&NewMonitor {
+                account_id: account.id,
+                project_id: project.id,
+                name: "cron-limpieza".into(),
+                kind: MonitorKind::Heartbeat,
+                target: "https://monitor.ejemplo.com/hb/abc".into(),
+                method: HttpMethod::Get,
+                headers: vec![],
+                expected_status: None,
+                keyword: None,
+                interval_s: 300,
+                timeout_ms: 10_000,
+                retries_down: 2,
+                retries_up: 1,
+                enabled: true,
+            })
+            .await
+            .expect("heartbeat");
+        let engine = Engine::new(
+            store.clone(),
+            ScriptedProbe::default(),
+            FakeClock::new(1_000),
+        );
+        let reports = engine.run_once().await.expect("run_once");
+        assert!(reports.is_empty(), "los heartbeat se saltan hasta F3");
+        assert!(engine.list_checkable().await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn plan_de_referencia_compila() {
+        let plan = Plan {
+            code: "free".into(),
+            name: "Gratis".into(),
+            max_projects: 1,
+            max_monitors: 5,
+            min_interval_s: 300,
+            max_channels: 1,
+            retention_days: 14,
+            features: vec![],
+            price_cents: 0,
+            currency: "USD".into(),
+            is_public: true,
+        };
+        assert_eq!(plan.code, "free");
+        let _ = AccountId::new(1);
+    }
+}

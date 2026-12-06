@@ -1,0 +1,24 @@
+[package]
+name = "monitex-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Motor de chequeos de Monitex: probes, scheduler e incidentes."
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+monitex-core = { path = "../monitex-core" }
+reqwest.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+monitex-store = { path = "../monitex-store" }
+
+[lints]
+workspace = true

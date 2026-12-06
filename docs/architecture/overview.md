@@ -90,8 +90,8 @@ La UI se aísla en `monitex-ui` para poder cambiarla sin tocar el motor
 
 | Fase | Alcance | Estado |
 |---|---|---|
-| F0 | Base del repo, marca, docs, ventana mínima | en curso |
-| F1 | Dominio + SQLite + motor + probes | pendiente |
+| F0 | Base del repo, marca, docs, ventana mínima | ✅ 2026-12-05 |
+| F1 | Dominio + SQLite + motor + probes + CLI | ✅ 2026-12-05 |
 | F2 | Telegram + SMTP + outbox | pendiente |
 | F3 | API + auth + cuentas/planes | pendiente |
 | F4 | UI de escritorio completa | pendiente |
