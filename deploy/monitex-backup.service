@@ -1,0 +1,8 @@
+# Backup de la BD (oneshot). Lo lanza monitex-backup.timer.
+[Unit]
+Description=Backup de la base de datos de Monitex
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/monitex-backup
+Nice=10

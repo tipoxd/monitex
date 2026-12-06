@@ -171,6 +171,17 @@ enum ChannelsCommand {
         /// Id del monitor.
         monitor: i64,
     },
+    /// Rota el secreto de un canal (token de Telegram o contraseña SMTP).
+    SetSecret {
+        /// Id del canal.
+        id: i64,
+        /// Token nuevo del bot (solo Telegram).
+        #[arg(long)]
+        bot_token: Option<String>,
+        /// Contraseña nueva de SMTP (solo email).
+        #[arg(long)]
+        smtp_password: Option<String>,
+    },
     /// Activa un canal.
     Enable {
         /// Id del canal.
@@ -951,6 +962,11 @@ async fn channels_command(
         ChannelsCommand::Link { channel, monitor } => {
             channel_link(store, channel, monitor).await?;
         }
+        ChannelsCommand::SetSecret {
+            id,
+            bot_token,
+            smtp_password,
+        } => channel_set_secret(store, db, secret_key, id, bot_token, smtp_password).await?,
         ChannelsCommand::Enable { id } => channel_set_enabled(store, id, true).await?,
         ChannelsCommand::Disable { id } => channel_set_enabled(store, id, false).await?,
     }
@@ -1026,6 +1042,48 @@ async fn channel_link(store: &SqliteStore, channel: i64, monitor: i64) -> Result
     println!(
         "canal «{}» asociado al monitor «{}»",
         channel.name, monitor.name
+    );
+    Ok(())
+}
+
+async fn channel_set_secret(
+    store: &SqliteStore,
+    db: &Path,
+    secret_key: Option<&Path>,
+    id: i64,
+    bot_token: Option<String>,
+    smtp_password: Option<String>,
+) -> Result<()> {
+    let channel = store
+        .channel(ChannelId::new(id))
+        .await
+        .with_context(|| format!("canal #{id} no encontrado"))?;
+    let secret = match channel.kind() {
+        monitex_core::ChannelKind::Telegram => {
+            let token = bot_token.context("para Telegram hace falta --bot-token")?;
+            ChannelSecret::Telegram { bot_token: token }
+        }
+        monitex_core::ChannelKind::Email => {
+            let password = smtp_password.context("para email hace falta --smtp-password")?;
+            ChannelSecret::Email {
+                password: Some(password),
+            }
+        }
+        monitex_core::ChannelKind::Webhook => {
+            bail!("los webhooks aún no tienen secreto configurable (F8)");
+        }
+    };
+    secret
+        .validate()
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let cipher = load_cipher(db, secret_key)?;
+    let secret_enc =
+        cipher.encrypt(&serde_json::to_vec(&secret).context("serializando el secreto")?)?;
+    store.set_channel_secret(channel.id, &secret_enc).await?;
+    println!("secreto de «{}» actualizado (cifrado en BD)", channel.name);
+    println!(
+        "pruébalo con: monitex-server ... channels test {}",
+        channel.id
     );
     Ok(())
 }

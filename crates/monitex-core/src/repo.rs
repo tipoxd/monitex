@@ -169,6 +169,13 @@ pub trait Store: Clone + Send + Sync + 'static {
     /// Borra un canal (y sus asociaciones).
     async fn delete_channel(&self, id: ChannelId) -> Result<(), StorageError>;
 
+    /// Reemplaza el secreto cifrado de un canal (rotación).
+    async fn set_channel_secret(
+        &self,
+        id: ChannelId,
+        secret_enc: &[u8],
+    ) -> Result<(), StorageError>;
+
     /// Asocia un canal a un monitor (idempotente).
     async fn link_channel(
         &self,

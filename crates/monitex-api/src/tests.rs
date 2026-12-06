@@ -420,3 +420,23 @@ async fn monitor_con_canales_y_gestion_de_canal() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn login_tiene_rate_limit() {
+    let (app, _store, _account, _token) = setup().await;
+    for intento in 1..=5 {
+        let response = app
+            .clone()
+            .oneshot(login_request(EMAIL, "mala"))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "intento {intento}"
+        );
+    }
+    let response = app.oneshot(login_request(EMAIL, "mala")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(response.headers().get("retry-after").is_some());
+}

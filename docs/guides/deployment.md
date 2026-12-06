@@ -104,7 +104,24 @@ Resultado en el servidor de pruebas:
 - Cuenta `admin@monitex.lan` creada (contraseña fuera del repositorio).
 - Motor comprobando `https://example.com` (último chequeo OK, ~533 ms).
 
-## 7. Empaquetado
+## 7. Endurecimiento (F5.2)
+
+- **Rate limit de login**: 5 fallos por minuto y por email → `429` con
+  `Retry-After` (en memoria; para cloud multi-instancia iría a Redis/BD).
+- **Rotación de secretos de canal**:
+  ```bash
+  monitex-server --db ./monitex.db channels set-secret 1 --bot-token "123456:NUEVO"
+  monitex-server --db ./monitex.db channels set-secret 2 --smtp-password "nueva"
+  monitex-server --db ./monitex.db channels test 1
+  ```
+- **Backups automáticos**: `scripts/backup.sh` (SQLite `.backup` +
+  `integrity_check` + retención 7) y unidades de usuario
+  `monitex-backup.service`/`.timer` (diario 03:15). `deploy/install-user.sh`
+  ya las instala y activa.
+- TLS/reverse proxy: pendiente para producción (Caddy/nginx + dominio; el
+  servidor de pruebas es solo LAN sin TLS).
+
+## 8. Empaquetado
 
 `scripts/package-linux.sh` genera tar.gz y (en Debian/Ubuntu) `.deb`.
 Ver [empaquetado.md](empaquetado.md). Windows/Android en F6.

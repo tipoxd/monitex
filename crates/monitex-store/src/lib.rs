@@ -584,6 +584,23 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    async fn set_channel_secret(
+        &self,
+        id: ChannelId,
+        secret_enc: &[u8],
+    ) -> Result<(), StorageError> {
+        let result = sqlx::query("UPDATE channels SET secret_enc = ? WHERE id = ?")
+            .bind(secret_enc)
+            .bind(id.as_i64())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
     async fn link_channel(
         &self,
         monitor: MonitorId,
