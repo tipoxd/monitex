@@ -1,0 +1,323 @@
+//! Tests de integración de la API (router en memoria, SQLite in-memory).
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::response::Response;
+use http_body_util::BodyExt;
+use serde::de::DeserializeOwned;
+use tower::ServiceExt;
+
+use monitex_core::Store as _;
+use monitex_core::api_types::{
+    ApiErrorBody, ChannelDto, LoginResponse, MeResponse, MonitorDto, PlanInfoDto, ProjectDto,
+    SummaryDto,
+};
+use monitex_core::ids::AccountId;
+use monitex_notify::Cipher;
+use monitex_store::SqliteStore;
+
+use crate::auth::hash_password;
+use crate::{AppState, router};
+
+const EMAIL: &str = "yo@ejemplo.com";
+const PASSWORD: &str = "secreto123";
+
+async fn setup() -> (Router, SqliteStore, AccountId, String) {
+    let store = SqliteStore::open_in_memory().await.expect("store");
+    store.migrate().await.expect("migrate");
+    let account = store.bootstrap().await.expect("account");
+    let hash = hash_password(PASSWORD).expect("hash");
+    store
+        .create_user(account.id, EMAIL, &hash, "owner")
+        .await
+        .expect("user");
+    let state = AppState::new(
+        store.clone(),
+        Cipher::from_key_bytes(&[7_u8; 32]).expect("cipher"),
+    );
+    let app = router(state);
+    let token = login_ok(&app).await;
+    (app, store, account.id, token)
+}
+
+fn login_request(email: &str, password: &str) -> Request<Body> {
+    let body = serde_json::json!({ "email": email, "password": password }).to_string();
+    Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .expect("request")
+}
+
+async fn login_ok(app: &Router) -> String {
+    let response = app
+        .clone()
+        .oneshot(login_request(EMAIL, PASSWORD))
+        .await
+        .expect("login");
+    assert_eq!(response.status(), StatusCode::OK);
+    let login: LoginResponse = json(response).await;
+    login.token
+}
+
+fn authed(method: &str, uri: &str, token: &str, body: Option<String>) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    builder
+        .body(Body::from(body.unwrap_or_default()))
+        .expect("request")
+}
+
+async fn json<T: DeserializeOwned>(response: Response) -> T {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("json")
+}
+
+#[tokio::test]
+async fn health_es_publico() {
+    let (app, _store, _account, _token) = setup().await;
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let json: serde_json::Value = json(response).await;
+    assert_eq!(json["status"], "ok");
+}
+
+#[tokio::test]
+async fn login_incorrecto_y_sin_token_dan_401() {
+    let (app, _store, _account, _token) = setup().await;
+
+    let response = app
+        .clone()
+        .oneshot(login_request(EMAIL, "mala"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = app
+        .clone()
+        .oneshot(login_request("no-existe@ejemplo.com", PASSWORD))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/plan")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn me_y_plan() {
+    let (app, _store, _account, token) = setup().await;
+
+    let me: MeResponse = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/auth/me", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(me.user.email, EMAIL);
+    assert_eq!(me.account.plan_code, "selfhosted");
+
+    let plan: PlanInfoDto = json(
+        app.oneshot(authed("GET", "/api/v1/plan", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(plan.plan.code, "selfhosted");
+    assert_eq!(plan.usage.projects, 0);
+}
+
+#[tokio::test]
+async fn crea_proyecto_monitor_y_summary() {
+    let (app, _store, _account, token) = setup().await;
+
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(r#"{"name":"APIs Laravel"}"#.to_owned()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(project.slug, "apis-laravel");
+
+    let monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "name": "api-pagos",
+                        "kind": "http",
+                        "target": "https://api.ejemplo.com/health",
+                        "headers": [["Authorization", "Bearer super-secreto"]],
+                        "interval_s": 60
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(monitor.name, "api-pagos");
+    assert!(monitor.has_headers);
+    assert_eq!(monitor.interval_s, 60);
+
+    let monitors: Vec<MonitorDto> = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/monitors", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(monitors.len(), 1);
+
+    let summary: SummaryDto = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/summary", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(summary.projects.len(), 1);
+    assert_eq!(summary.monitors.len(), 1);
+    assert_eq!(summary.plan.usage.monitors, 1);
+
+    let checks: Vec<serde_json::Value> = json(
+        app.oneshot(authed(
+            "GET",
+            &format!("/api/v1/monitors/{}/checks", monitor.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert!(checks.is_empty());
+}
+
+#[tokio::test]
+async fn cuota_del_plan_se_respeta() {
+    let (app, store, account, token) = setup().await;
+    store
+        .set_account_plan(account, "free")
+        .await
+        .expect("plan free");
+
+    let first = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects",
+            &token,
+            Some(r#"{"name":"Uno"}"#.to_owned()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+
+    let second = app
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects",
+            &token,
+            Some(r#"{"name":"Dos"}"#.to_owned()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::PAYMENT_REQUIRED);
+    let error: ApiErrorBody = json(second).await;
+    assert_eq!(error.error, "plan_limit");
+    assert_eq!(error.limit.as_deref(), Some("projects"));
+    assert_eq!(error.allowed, Some(1));
+}
+
+#[tokio::test]
+async fn canal_no_expone_secreto() {
+    let (app, _store, _account, token) = setup().await;
+    let body = serde_json::json!({
+        "name": "Telegram",
+        "config": { "type": "telegram", "chat_id": "42", "silent": false },
+        "secret": { "type": "telegram", "bot_token": "123456:SUPERSECRETO" }
+    })
+    .to_string();
+    let response = app
+        .oneshot(authed("POST", "/api/v1/channels", &token, Some(body)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (text, channel) = {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let channel: ChannelDto = serde_json::from_slice(&bytes).expect("channel");
+        (text, channel)
+    };
+    assert!(channel.has_secret);
+    assert!(!text.contains("SUPERSECRETO"));
+    assert!(!text.contains("bot_token"));
+}
+
+#[tokio::test]
+async fn logout_revoca_token() {
+    let (app, _store, _account, token) = setup().await;
+    let response = app
+        .clone()
+        .oneshot(authed("POST", "/api/v1/auth/logout", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = app
+        .oneshot(authed("GET", "/api/v1/plan", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn monitor_inexistente_es_404() {
+    let (app, _store, _account, token) = setup().await;
+    let response = app
+        .oneshot(authed("GET", "/api/v1/monitors/999/checks", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}

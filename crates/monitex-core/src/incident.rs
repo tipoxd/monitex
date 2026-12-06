@@ -94,6 +94,15 @@ pub struct IncidentEvent {
     pub created_at: Timestamp,
 }
 
+/// Incidente junto al nombre de su monitor (listados de API/UI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncidentSummary {
+    /// Incidente.
+    pub incident: Incident,
+    /// Nombre del monitor afectado.
+    pub monitor_name: String,
+}
+
 /// Qué hacer tras registrar un chequeo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transition {

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use monitex_api::AppState;
 use monitex_core::channel::{ChannelConfig, ChannelSecret, NewChannel, TlsMode};
 use monitex_core::ids::ChannelId;
 use monitex_core::monitor::{HttpMethod, MonitorKind, NewMonitor};
@@ -49,6 +50,15 @@ struct Cli {
     /// Clave maestra de secretos (por defecto `<dir de la BD>/secrets.key`).
     #[arg(long, env = "MONITEX_SECRET_KEY_FILE", global = true)]
     secret_key: Option<PathBuf>,
+
+    /// Dirección de escucha de la API HTTP.
+    #[arg(
+        long,
+        env = "MONITEX_BIND",
+        default_value = "127.0.0.1:8787",
+        global = true
+    )]
+    bind: String,
 
     #[command(subcommand)]
     command: Command,
@@ -88,6 +98,16 @@ enum Command {
     Outbox {
         #[command(subcommand)]
         cmd: OutboxCommand,
+    },
+    /// Usuarios de la API.
+    Users {
+        #[command(subcommand)]
+        cmd: UsersCommand,
+    },
+    /// Cuenta y plan.
+    Accounts {
+        #[command(subcommand)]
+        cmd: AccountsCommand,
     },
     /// Estado del servidor: BD, cuenta, plan y cuotas.
     Health,
@@ -160,6 +180,45 @@ enum ChannelsCommand {
     Disable {
         /// Id del canal.
         id: i64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum UsersCommand {
+    /// Crea un usuario para entrar a la API.
+    Add {
+        /// Email.
+        #[arg(long)]
+        email: String,
+        /// Contraseña (mínimo 8 caracteres).
+        #[arg(long, env = "MONITEX_PASSWORD")]
+        password: String,
+        /// Rol (owner en v1).
+        #[arg(long, default_value = "owner")]
+        role: String,
+    },
+    /// Lista usuarios.
+    List,
+    /// Cambia la contraseña de un usuario.
+    SetPassword {
+        /// Email.
+        #[arg(long)]
+        email: String,
+        /// Contraseña nueva.
+        #[arg(long, env = "MONITEX_PASSWORD")]
+        password: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AccountsCommand {
+    /// Muestra cuenta, plan y consumo.
+    Show,
+    /// Cambia el plan de la cuenta (administración).
+    SetPlan {
+        /// Código: free, pro, business, selfhosted.
+        #[arg(long)]
+        code: String,
     },
 }
 
@@ -262,6 +321,7 @@ async fn main() -> Result<()> {
         db,
         log,
         secret_key,
+        bind,
         command,
     } = Cli::parse();
     init_tracing(&log);
@@ -324,13 +384,19 @@ async fn main() -> Result<()> {
             check_once(&store, monitor, &db, secret_key.as_deref()).await?;
         }
         Command::Run => {
-            run_forever(&store, &db, secret_key.as_deref()).await?;
+            run_forever(&store, &db, secret_key.as_deref(), &bind).await?;
         }
         Command::Channels { cmd } => {
             channels_command(&store, &db, secret_key.as_deref(), cmd).await?;
         }
         Command::Outbox { cmd } => {
             outbox_command(&store, &db, secret_key.as_deref(), cmd).await?;
+        }
+        Command::Users { cmd } => {
+            users_command(&store, cmd).await?;
+        }
+        Command::Accounts { cmd } => {
+            accounts_command(&store, cmd).await?;
         }
         Command::Health => health(&store, &db).await?,
     }
@@ -661,25 +727,40 @@ fn print_report(report: &CheckReport) {
     }
 }
 
-async fn run_forever(store: &SqliteStore, db: &Path, secret_key: Option<&Path>) -> Result<()> {
+async fn run_forever(
+    store: &SqliteStore,
+    db: &Path,
+    secret_key: Option<&Path>,
+    bind: &str,
+) -> Result<()> {
     let engine = Engine::new(store.clone(), Probes::new(), monitex_core::SystemClock);
     let cipher = load_cipher(db, secret_key)?;
-    let worker = OutboxWorker::new(store.clone(), cipher);
+    let worker = OutboxWorker::new(store.clone(), cipher.clone());
+    let api = monitex_api::router(AppState::new(store.clone(), cipher));
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .with_context(|| format!("no se pudo escuchar en {bind}"))?;
+    let address = listener.local_addr().context("dirección local de la API")?;
     let monitors = engine.list_checkable().await?;
     let account = store.bootstrap().await?;
     let channels = store.list_channels(account.id).await?.len();
     tracing::info!(
         monitores = monitors.len(),
         canales = channels,
-        "motor iniciado; Ctrl-C para detener"
+        api = %address,
+        "servidor iniciado; Ctrl-C para detener"
     );
+    let server = axum::serve(listener, api).with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("apagando (Ctrl-C)");
+    });
     tokio::select! {
         result = engine.run_forever() => {
             result.context("el motor se detuvo con error")?;
         }
         _ = worker.run_forever() => {}
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("apagando (Ctrl-C)");
+        result = server => {
+            result.context("la API se detuvo con error")?;
         }
     }
     Ok(())
@@ -1003,6 +1084,100 @@ async fn outbox_command(
                     entry.last_error.unwrap_or_default()
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+// --------------------------------------------------------------------------
+// Usuarios y cuenta (F3)
+// --------------------------------------------------------------------------
+
+#[allow(clippy::print_literal)] // cabeceras de tabla alineadas
+async fn users_command(store: &SqliteStore, command: UsersCommand) -> Result<()> {
+    match command {
+        UsersCommand::Add {
+            email,
+            password,
+            role,
+        } => {
+            if password.chars().count() < 8 {
+                bail!("la contraseña debe tener al menos 8 caracteres");
+            }
+            let account = store.bootstrap().await?;
+            let hash = monitex_api::auth::hash_password(&password)?;
+            let user = store.create_user(account.id, &email, &hash, &role).await?;
+            println!(
+                "usuario creado: #{} {} (rol {})",
+                user.id, user.email, user.role
+            );
+            println!("la API ya acepta el login en POST /api/v1/auth/login");
+        }
+        UsersCommand::List => {
+            let account = store.bootstrap().await?;
+            let users = store.list_users(account.id).await?;
+            if users.is_empty() {
+                println!("no hay usuarios; crea uno con `users add --email ...`");
+                return Ok(());
+            }
+            println!("{:<5} {:<32} {:<10} {}", "ID", "EMAIL", "ROL", "CREADO");
+            for user in users {
+                println!(
+                    "{:<5} {:<32} {:<10} {}",
+                    user.id,
+                    user.email,
+                    user.role,
+                    format_timestamp(user.created_at)
+                );
+            }
+        }
+        UsersCommand::SetPassword { email, password } => {
+            if password.chars().count() < 8 {
+                bail!("la contraseña debe tener al menos 8 caracteres");
+            }
+            let hash = monitex_api::auth::hash_password(&password)?;
+            store
+                .set_user_password(&email, &hash)
+                .await
+                .with_context(|| format!("usuario no encontrado: {email}"))?;
+            println!("contraseña actualizada para {email}");
+        }
+    }
+    Ok(())
+}
+
+async fn accounts_command(store: &SqliteStore, command: AccountsCommand) -> Result<()> {
+    let account = store.bootstrap().await?;
+    match command {
+        AccountsCommand::Show => {
+            let plan = store.plan(&account.plan_code).await?;
+            let usage = (
+                store.count_projects(account.id).await?,
+                store.count_monitors(account.id).await?,
+                store.count_channels(account.id).await?,
+            );
+            println!(
+                "cuenta: #{} {} ({})",
+                account.id, account.name, account.slug
+            );
+            println!(
+                "plan: {} ({}) · proyectos {}/{} · monitores {}/{} · canales {}/{}",
+                plan.code,
+                plan.name,
+                usage.0,
+                unlimited(plan.max_projects),
+                usage.1,
+                unlimited(plan.max_monitors),
+                usage.2,
+                unlimited(plan.max_channels)
+            );
+        }
+        AccountsCommand::SetPlan { code } => {
+            store
+                .set_account_plan(account.id, &code)
+                .await
+                .with_context(|| format!("plan inválido: {code}"))?;
+            println!("plan cambiado a «{code}»");
         }
     }
     Ok(())

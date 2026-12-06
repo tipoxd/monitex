@@ -15,13 +15,14 @@ use monitex_core::account::Account;
 use monitex_core::channel::{Channel, ChannelConfig, NewChannel};
 use monitex_core::check::{CheckResult, CheckSnapshot, ErrorKind};
 use monitex_core::ids::{AccountId, ChannelId, EventId, IncidentId, MonitorId, ProjectId};
-use monitex_core::incident::{Incident, IncidentEvent, IncidentEventKind};
+use monitex_core::incident::{Incident, IncidentEvent, IncidentEventKind, IncidentSummary};
 use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
 use monitex_core::outbox::{OutboxEntry, OutboxItem, OutboxStatus};
 use monitex_core::plan::Plan;
 use monitex_core::project::{NewProject, Project};
 use monitex_core::repo::{MonitorFilter, StorageError, Store};
 use monitex_core::time::{Timestamp, unix_ms};
+use monitex_core::user::{SessionContext, User};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
 
@@ -122,6 +123,18 @@ impl Store for SqliteStore {
             plan_code: Plan::SELFHOSTED.to_owned(),
             created_at: now,
         })
+    }
+
+    async fn account(&self, id: AccountId) -> Result<Account, StorageError> {
+        let row = sqlx::query_as::<_, AccountRow>(
+            "SELECT id, name, slug, plan_code, created_at FROM accounts WHERE id = ?",
+        )
+        .bind(id.as_i64())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?
+        .ok_or(StorageError::NotFound)?;
+        account_from_row(row)
     }
 
     async fn plan(&self, code: &str) -> Result<Plan, StorageError> {
@@ -723,6 +736,352 @@ impl Store for SqliteStore {
             })
             .collect()
     }
+
+    // ---- Cuentas, usuarios y sesiones (F3) ----
+
+    async fn create_user(
+        &self,
+        account: AccountId,
+        email: &str,
+        password_hash: &str,
+        role: &str,
+    ) -> Result<User, StorageError> {
+        let now = unix_ms();
+        let result = sqlx::query(
+            "INSERT INTO users (account_id, email, password_hash, role, created_at)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(account.as_i64())
+        .bind(email.trim().to_lowercase())
+        .bind(password_hash)
+        .bind(role)
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(User {
+            id: result.last_insert_rowid(),
+            account_id: account,
+            email: email.trim().to_lowercase(),
+            role: role.to_owned(),
+            created_at: now,
+        })
+    }
+
+    async fn user_by_email(&self, email: &str) -> Result<Option<User>, StorageError> {
+        let row = sqlx::query_as::<_, UserRow>(
+            "SELECT id, account_id, email, role, created_at FROM users
+             WHERE email = ? LIMIT 1",
+        )
+        .bind(email.trim().to_lowercase())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?;
+        row.map(user_from_row).transpose()
+    }
+
+    async fn user_credentials(&self, email: &str) -> Result<Option<(User, String)>, StorageError> {
+        let row = sqlx::query_as::<_, CredentialRow>(
+            "SELECT id, account_id, email, role, created_at, password_hash FROM users
+             WHERE email = ? LIMIT 1",
+        )
+        .bind(email.trim().to_lowercase())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?;
+        row.map(|row| {
+            Ok((
+                User {
+                    id: row.id,
+                    account_id: AccountId::new(row.account_id),
+                    email: row.email,
+                    role: row.role,
+                    created_at: row.created_at,
+                },
+                row.password_hash,
+            ))
+        })
+        .transpose()
+    }
+
+    async fn set_user_password(
+        &self,
+        email: &str,
+        password_hash: &str,
+    ) -> Result<(), StorageError> {
+        let result = sqlx::query("UPDATE users SET password_hash = ? WHERE email = ?")
+            .bind(password_hash)
+            .bind(email.trim().to_lowercase())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn list_users(&self, account: AccountId) -> Result<Vec<User>, StorageError> {
+        let rows = sqlx::query_as::<_, UserRow>(
+            "SELECT id, account_id, email, role, created_at FROM users
+             WHERE account_id = ? ORDER BY id",
+        )
+        .bind(account.as_i64())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        rows.into_iter().map(user_from_row).collect()
+    }
+
+    async fn create_session(
+        &self,
+        user: i64,
+        token_hash: &str,
+        created_at: Timestamp,
+        expires_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT INTO sessions (user_id, token_hash, created_at, expires_at)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(user)
+        .bind(token_hash)
+        .bind(created_at)
+        .bind(expires_at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn session_context(
+        &self,
+        token_hash: &str,
+        now: Timestamp,
+    ) -> Result<Option<SessionContext>, StorageError> {
+        let row = sqlx::query_as::<_, SessionRow>(
+            "SELECT u.id AS user_id, u.email, u.role, u.created_at AS user_created_at,
+                    u.account_id AS user_account_id,
+                    a.id AS account_id, a.name AS account_name, a.slug AS account_slug,
+                    a.plan_code, a.created_at AS account_created_at,
+                    s.expires_at
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             JOIN accounts a ON a.id = u.account_id
+             WHERE s.token_hash = ? AND s.expires_at > ?
+             LIMIT 1",
+        )
+        .bind(token_hash)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(row.map(|row| {
+            let user = User {
+                id: row.user_id,
+                account_id: AccountId::new(row.user_account_id),
+                email: row.email,
+                role: row.role,
+                created_at: row.user_created_at,
+            };
+            let account = Account {
+                id: AccountId::new(row.account_id),
+                name: row.account_name,
+                slug: row.account_slug,
+                plan_code: row.plan_code,
+                created_at: row.account_created_at,
+            };
+            SessionContext {
+                user,
+                account,
+                expires_at: row.expires_at,
+            }
+        }))
+    }
+
+    async fn delete_session(&self, token_hash: &str) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+            .bind(token_hash)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn purge_expired_sessions(&self, now: Timestamp) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn set_account_plan(
+        &self,
+        account: AccountId,
+        plan_code: &str,
+    ) -> Result<(), StorageError> {
+        self.plan(plan_code).await?;
+        let result = sqlx::query("UPDATE accounts SET plan_code = ? WHERE id = ?")
+            .bind(plan_code)
+            .bind(account.as_i64())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    // ---- Consultas de la UI/API (F3) ----
+
+    async fn update_monitor(&self, monitor: &Monitor) -> Result<(), StorageError> {
+        let headers_json = serde_json::to_string(&monitor.headers)
+            .map_err(|error| StorageError::InvalidData(error.to_string()))?;
+        let result = sqlx::query(
+            "UPDATE monitors SET project_id = ?, name = ?, kind = ?, target = ?, method = ?,
+                    headers_json = ?, expected_status = ?, keyword = ?, interval_s = ?,
+                    timeout_ms = ?, retries_down = ?, retries_up = ?, enabled = ?,
+                    updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(monitor.project_id.as_i64())
+        .bind(&monitor.name)
+        .bind(monitor.kind.as_str())
+        .bind(&monitor.target)
+        .bind(monitor.method.as_str())
+        .bind(&headers_json)
+        .bind(monitor.expected_status.map(i64::from))
+        .bind(monitor.keyword.as_deref())
+        .bind(i64::from(monitor.interval_s))
+        .bind(monitor.timeout_ms as i64)
+        .bind(i64::from(monitor.retries_down))
+        .bind(i64::from(monitor.retries_up))
+        .bind(i64::from(monitor.enabled))
+        .bind(monitor.updated_at)
+        .bind(monitor.id.as_i64())
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn delete_monitor(&self, id: MonitorId) -> Result<(), StorageError> {
+        let result = sqlx::query("DELETE FROM monitors WHERE id = ?")
+            .bind(id.as_i64())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn count_channels(&self, account: AccountId) -> Result<i64, StorageError> {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM channels WHERE account_id = ?")
+            .bind(account.as_i64())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)
+    }
+
+    async fn list_incidents(
+        &self,
+        account: AccountId,
+        limit: u32,
+    ) -> Result<Vec<IncidentSummary>, StorageError> {
+        let rows = sqlx::query_as::<_, IncidentJoinRow>(
+            "SELECT i.id, i.monitor_id, i.started_at, i.resolved_at, i.cause,
+                    i.acknowledged_at, m.name AS monitor_name
+             FROM incidents i
+             JOIN monitors m ON m.id = i.monitor_id
+             WHERE i.account_id = ?
+             ORDER BY i.started_at DESC, i.id DESC LIMIT ?",
+        )
+        .bind(account.as_i64())
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(IncidentSummary {
+                    incident: Incident {
+                        id: IncidentId::new(row.id),
+                        monitor_id: MonitorId::new(row.monitor_id),
+                        started_at: row.started_at,
+                        resolved_at: row.resolved_at,
+                        cause: row
+                            .cause
+                            .and_then(|cause| ErrorKind::from_str_lossy(&cause)),
+                        acknowledged_at: row.acknowledged_at,
+                    },
+                    monitor_name: row.monitor_name,
+                })
+            })
+            .collect()
+    }
+
+    async fn incidents_for_monitor(
+        &self,
+        monitor: MonitorId,
+        limit: u32,
+    ) -> Result<Vec<IncidentSummary>, StorageError> {
+        let rows = sqlx::query_as::<_, IncidentJoinRow>(
+            "SELECT i.id, i.monitor_id, i.started_at, i.resolved_at, i.cause,
+                    i.acknowledged_at, m.name AS monitor_name
+             FROM incidents i
+             JOIN monitors m ON m.id = i.monitor_id
+             WHERE i.monitor_id = ?
+             ORDER BY i.started_at DESC, i.id DESC LIMIT ?",
+        )
+        .bind(monitor.as_i64())
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(IncidentSummary {
+                    incident: Incident {
+                        id: IncidentId::new(row.id),
+                        monitor_id: MonitorId::new(row.monitor_id),
+                        started_at: row.started_at,
+                        resolved_at: row.resolved_at,
+                        cause: row
+                            .cause
+                            .and_then(|cause| ErrorKind::from_str_lossy(&cause)),
+                        acknowledged_at: row.acknowledged_at,
+                    },
+                    monitor_name: row.monitor_name,
+                })
+            })
+            .collect()
+    }
+
+    async fn heartbeats(
+        &self,
+        monitor: MonitorId,
+        limit: u32,
+    ) -> Result<Vec<CheckResult>, StorageError> {
+        let rows = sqlx::query_as::<_, CheckRow>(
+            "SELECT id, monitor_id, checked_at, ok, latency_ms, status_code, error_kind, tls_days
+             FROM check_results WHERE monitor_id = ?
+             ORDER BY checked_at DESC, id DESC LIMIT ?",
+        )
+        .bind(monitor.as_i64())
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        rows.into_iter().map(check_from_row).collect()
+    }
 }
 
 // --------------------------------------------------------------------------
@@ -968,6 +1327,61 @@ struct OutboxEntryRow {
     attempts: i64,
     next_attempt_at: i64,
     last_error: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+struct UserRow {
+    id: i64,
+    account_id: i64,
+    email: String,
+    role: String,
+    created_at: i64,
+}
+
+fn user_from_row(row: UserRow) -> Result<User, StorageError> {
+    Ok(User {
+        id: row.id,
+        account_id: AccountId::new(row.account_id),
+        email: row.email,
+        role: row.role,
+        created_at: row.created_at,
+    })
+}
+
+#[derive(Debug, FromRow)]
+struct CredentialRow {
+    id: i64,
+    account_id: i64,
+    email: String,
+    role: String,
+    created_at: i64,
+    password_hash: String,
+}
+
+#[derive(Debug, FromRow)]
+struct SessionRow {
+    user_id: i64,
+    email: String,
+    role: String,
+    user_created_at: i64,
+    user_account_id: i64,
+    account_id: i64,
+    account_name: String,
+    account_slug: String,
+    plan_code: String,
+    account_created_at: i64,
+    expires_at: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct IncidentJoinRow {
+    id: i64,
+    monitor_id: i64,
+    started_at: i64,
+    resolved_at: Option<i64>,
+    cause: Option<String>,
+    acknowledged_at: Option<i64>,
+    monitor_name: String,
 }
 
 fn u8_field(value: i64, field: &str) -> Result<u8, StorageError> {

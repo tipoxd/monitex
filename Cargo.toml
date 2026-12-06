@@ -15,6 +15,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/monitex-api",
     "crates/monitex-core",
     "crates/monitex-engine",
     "crates/monitex-notify",
@@ -52,6 +53,11 @@ base64 = "0.22"
 chacha20poly1305 = "0.10"
 rand = "0.8"
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport"] }
+axum = "0.8"
+argon2 = "0.5"
+sha2 = "0.10"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

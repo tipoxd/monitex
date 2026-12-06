@@ -1,0 +1,87 @@
+//! # monitex-api
+//!
+//! API HTTP JSON de Monitex (`/api/v1`) construida con axum.
+//!
+//! - Autenticación con token opaco (`Authorization: Bearer ...`), sesiones
+//!   hasheadas en BD y contraseñas con argon2id.
+//! - CRUD de proyectos, monitores y canales; consultas de la UI (summary,
+//!   heartbeats, incidentes).
+//! - Cuotas por plan validadas en servidor (`402 plan_limit`).
+//!
+//! El servidor la monta con [`router`]; los tests usan `tower::ServiceExt`.
+
+pub mod auth;
+pub mod error;
+pub mod routes;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::routing::{get, patch, post};
+use monitex_notify::Cipher;
+use monitex_store::SqliteStore;
+
+/// Estado compartido de la API.
+#[derive(Debug, Clone)]
+pub struct AppState {
+    /// Almacenamiento.
+    pub store: SqliteStore,
+    /// Cifrador de secretos de canales.
+    pub cipher: Arc<Cipher>,
+}
+
+impl AppState {
+    /// Construye el estado.
+    pub fn new(store: SqliteStore, cipher: Cipher) -> Self {
+        Self {
+            store,
+            cipher: Arc::new(cipher),
+        }
+    }
+}
+
+/// Construye el router completo de la API.
+pub fn router(state: AppState) -> Router {
+    let protected = Router::new()
+        .route("/api/v1/auth/me", get(routes::me))
+        .route("/api/v1/auth/logout", post(routes::logout))
+        .route("/api/v1/plan", get(routes::plan))
+        .route("/api/v1/summary", get(routes::summary))
+        .route(
+            "/api/v1/projects",
+            get(routes::list_projects).post(routes::create_project),
+        )
+        .route(
+            "/api/v1/monitors",
+            get(routes::list_monitors).post(routes::create_monitor),
+        )
+        .route(
+            "/api/v1/monitors/{id}",
+            patch(routes::update_monitor).delete(routes::delete_monitor),
+        )
+        .route("/api/v1/monitors/{id}/checks", get(routes::monitor_checks))
+        .route(
+            "/api/v1/monitors/{id}/incidents",
+            get(routes::monitor_incidents),
+        )
+        .route("/api/v1/monitors/{id}/channels", post(routes::link_channel))
+        .route("/api/v1/incidents", get(routes::list_incidents))
+        .route(
+            "/api/v1/channels",
+            get(routes::list_channels).post(routes::create_channel),
+        )
+        .route("/api/v1/channels/{id}/test", post(routes::test_channel))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::require,
+        ));
+
+    Router::new()
+        .route("/api/v1/health", get(routes::health))
+        .route("/api/v1/auth/login", post(routes::login))
+        .merge(protected)
+        .with_state(state)
+}

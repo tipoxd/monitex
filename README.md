@@ -4,7 +4,7 @@
 Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
 cae.
 
-> **Estado: F2 (alertas por Telegram/SMTP funcionando).** El nombre y el logo son provisionales y
+> **Estado: F3 (API `/api/v1` con auth y cuotas).** El nombre y el logo son provisionales y
 > se cambian en `branding.toml` + `assets/branding/` (ver
 > [docs/guides/renombrar.md](docs/guides/renombrar.md)).
 
@@ -17,6 +17,7 @@ cae.
 | **F0** ✅ | Estructura, marca, documentación, ventana mínima con CPUI |
 | **F1** ✅ | Dominio, SQLite, motor de chequeos HTTP/TCP y CLI del servidor |
 | **F2** ✅ | Alertas Telegram + SMTP, secretos cifrados y outbox con reintentos |
+| **F3** ✅ | API HTTP `/api/v1`, login por token, cuotas por plan |
 | **F2** | Alertas Telegram + SMTP con outbox y reintentos |
 | **F3** | API `/api/v1`, autenticación, cuentas y planes |
 | **F4** | UI de escritorio completa (Linux primero) |
@@ -73,7 +74,15 @@ cargo run -p monitex-server -- --db ./monitex.db channels test 1
 ```
 
 Guías: [empezar](docs/guides/getting-started.md) ·
-[CLI del servidor](docs/guides/uso-cli.md).
+[CLI del servidor](docs/guides/uso-cli.md) · [API HTTP](docs/guides/api.md).
+
+### API en 2 comandos
+
+```bash
+cargo run -p monitex-server -- --db ./monitex.db users add --email yo@ejemplo.com --password "una-clave-larga"
+cargo run -p monitex-server -- --db ./monitex.db --bind 127.0.0.1:8787 run
+# login: POST http://127.0.0.1:8787/api/v1/auth/login
+```
 
 ## Estructura
 

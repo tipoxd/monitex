@@ -73,8 +73,10 @@ notificaciones enviadas: 1
 | `channels list/test/link/enable/disable` | Gestión y prueba de canales |
 | `outbox drain` | Envía ahora las notificaciones pendientes |
 | `outbox list [--status]` | Inspecciona la cola (sent/failed/pending) |
+| `users add/list/set-password` | Usuarios de la API (login) |
+| `accounts show/set-plan` | Cuenta, plan y consumo; cambiar plan |
 | `check [--monitor <id>]` | Un pase de chequeos + envío de pendientes |
-| `run` | Motor 24/7 + worker del outbox (Ctrl-C para salir) |
+| `run` | Motor 24/7 + outbox + API HTTP (`--bind`, defecto 127.0.0.1:8787) |
 | `health` | Cuenta, plan, cuotas y planes disponibles |
 
 ## Canales
@@ -132,8 +134,18 @@ monitex-server --db ./monitex.db channels add-email \
 Para 24/7 con alertas inmediatas es preferible `monitex-server run` bajo
 systemd (`deploy/monitex.service`).
 
-## Lo que aún no hace (F3/F4)
+## Servir la API
 
-- API HTTP, cuentas cloud y cuotas reales (los planes ya existen en BD).
-- UI (F4).
-- Webhooks y status page (F8).
+```bash
+monitex-server --db ./monitex.db users add --email yo@ejemplo.com --password "una-clave-larga"
+monitex-server --db ./monitex.db --bind 127.0.0.1:8787 run
+```
+
+La API completa (endpoints, auth, errores y ejemplos `curl`) está en
+[api.md](api.md).
+
+## Lo que aún no hace (F4/F8)
+
+- UI de escritorio (F4).
+- Webhooks, status page pública, métricas y facturación (F8).
+- Rate limit de login y refresh tokens (hardening).

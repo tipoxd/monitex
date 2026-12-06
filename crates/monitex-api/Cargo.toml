@@ -1,0 +1,32 @@
+[package]
+name = "monitex-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "API HTTP /api/v1 de Monitex: auth por token, CRUD y cuotas por plan."
+publish = false
+
+[dependencies]
+monitex-core = { path = "../monitex-core" }
+monitex-notify = { path = "../monitex-notify" }
+monitex-store = { path = "../monitex-store" }
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true
