@@ -5,7 +5,8 @@
 //! frame a partir del estado; las peticiones HTTP las hace un hilo aparte
 //! ([`worker`]) y despierta la ventana con el `Waker` de CPUI.
 //!
-//! Pantallas: login, dashboard, detalle de monitor y canales.
+//! Pantallas: login, dashboard, detalle de monitor, canales y formularios de
+//! alta/edición.
 //!
 //! ```no_run
 //! use cpui::Options;
@@ -31,10 +32,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cpui::{App, Ui, Waker};
-use monitex_core::api_types::{ChannelDto, HeartbeatDto, IncidentDto, MonitorDto, SummaryDto};
+use monitex_core::api_types::{
+    ChannelDto, CreateChannelRequest, CreateMonitorRequest, HeartbeatDto, IncidentDto, MonitorDto,
+    SummaryDto, UpdateMonitorRequest,
+};
 
 use session::Session;
-use worker::{Command, Event};
+use worker::{Command, Event, SavedTarget};
 
 /// Pantalla visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,35 +51,45 @@ pub enum Screen {
     Detail,
     /// Canales de notificación.
     Channels,
+    /// Formulario de proyecto.
+    ProjectForm,
+    /// Formulario de monitor (alta o edición).
+    MonitorForm,
+    /// Formulario de canal.
+    ChannelForm,
+}
+
+impl Screen {
+    fn is_form(self) -> bool {
+        matches!(
+            self,
+            Screen::ProjectForm | Screen::MonitorForm | Screen::ChannelForm
+        )
+    }
 }
 
 /// Acciones que la UI pide y se aplican tras dibujar (evita préstamos dobles).
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
-    /// Enviar el formulario de login.
     SubmitLogin,
-    /// Recargar el dashboard.
     Refresh,
-    /// Ir a canales.
     OpenChannels,
-    /// Abrir el detalle de un monitor.
     OpenMonitor(i64),
-    /// Volver al dashboard.
     BackToDashboard,
-    /// Activar/pausar un monitor.
-    ToggleMonitor {
-        /// Monitor.
-        id: i64,
-        /// Nuevo estado.
-        enabled: bool,
-    },
-    /// Recargar el detalle actual.
+    ToggleMonitor { id: i64, enabled: bool },
     RefreshDetail,
-    /// Recargar canales.
+    EditMonitor,
+    NewProject,
+    SaveProject,
+    NewMonitor,
+    SaveMonitor,
+    RequestDeleteMonitor,
+    NewChannel,
+    SaveChannel,
     RefreshChannels,
-    /// Enviar prueba por un canal.
     TestChannel(i64),
-    /// Cerrar la sesión local y volver al login.
+    ToggleChannel { id: i64, enabled: bool },
+    RequestDeleteChannel(i64),
     Logout,
 }
 
@@ -122,6 +136,126 @@ pub(crate) struct DetailState {
 pub(crate) struct ChannelsState {
     pub channels: Vec<ChannelDto>,
     pub loading: bool,
+    pub pending_delete: Option<i64>,
+}
+
+/// Formulario de proyecto.
+#[derive(Debug, Default)]
+pub(crate) struct ProjectFormState {
+    pub name: String,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+/// Formulario de monitor.
+#[derive(Debug)]
+pub(crate) struct MonitorFormState {
+    pub editing: Option<i64>,
+    pub project_id: Option<i64>,
+    pub name: String,
+    pub kind: usize,
+    pub target: String,
+    pub method: usize,
+    pub interval_s: u32,
+    pub timeout_ms: u64,
+    pub retries_down: u8,
+    pub retries_up: u8,
+    pub enabled: bool,
+    pub channel_ids: Vec<i64>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub pending_delete: bool,
+}
+
+impl Default for MonitorFormState {
+    fn default() -> Self {
+        Self {
+            editing: None,
+            project_id: None,
+            name: String::new(),
+            kind: 0,
+            target: String::new(),
+            method: 0,
+            interval_s: 60,
+            timeout_ms: 10_000,
+            retries_down: 3,
+            retries_up: 2,
+            enabled: true,
+            channel_ids: Vec::new(),
+            loading: false,
+            error: None,
+            pending_delete: false,
+        }
+    }
+}
+
+impl MonitorFormState {
+    fn from_monitor(monitor: &MonitorDto) -> Self {
+        let kind = match monitor.kind.as_str() {
+            "tcp" => 1,
+            _ => 0,
+        };
+        let method = match monitor.method.as_str() {
+            "HEAD" => 1,
+            "POST" => 2,
+            _ => 0,
+        };
+        Self {
+            editing: Some(monitor.id),
+            project_id: Some(monitor.project_id),
+            name: monitor.name.clone(),
+            kind,
+            target: monitor.target.clone(),
+            method,
+            interval_s: monitor.interval_s,
+            timeout_ms: monitor.timeout_ms,
+            retries_down: monitor.retries_down,
+            retries_up: monitor.retries_up,
+            enabled: monitor.enabled,
+            channel_ids: Vec::new(),
+            loading: false,
+            error: None,
+            pending_delete: false,
+        }
+    }
+}
+
+/// Formulario de canal.
+#[derive(Debug)]
+pub(crate) struct ChannelFormState {
+    pub kind: usize,
+    pub name: String,
+    pub chat_id: String,
+    pub token: String,
+    pub host: String,
+    pub port: u16,
+    pub tls: usize,
+    pub from: String,
+    pub to: String,
+    pub username: String,
+    pub password: String,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+impl Default for ChannelFormState {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            name: String::new(),
+            chat_id: String::new(),
+            token: String::new(),
+            host: String::new(),
+            port: 587,
+            tls: 0,
+            from: String::new(),
+            to: String::new(),
+            username: String::new(),
+            password: String::new(),
+            loading: false,
+            error: None,
+        }
+    }
 }
 
 /// Aplicación de Monitex.
@@ -132,6 +266,10 @@ pub struct MonitexApp {
     pub(crate) dash: DashboardState,
     pub(crate) detail: DetailState,
     pub(crate) channels: ChannelsState,
+    pub(crate) project_form: ProjectFormState,
+    pub(crate) monitor_form: MonitorFormState,
+    pub(crate) channel_form: ChannelFormState,
+    pub(crate) channels_cache: Vec<ChannelDto>,
     pub(crate) banner: Option<(String, bool)>,
     command_tx: Sender<Command>,
     event_rx: Receiver<Event>,
@@ -165,6 +303,10 @@ impl MonitexApp {
             dash: DashboardState::default(),
             detail: DetailState::default(),
             channels: ChannelsState::default(),
+            project_form: ProjectFormState::default(),
+            monitor_form: MonitorFormState::default(),
+            channel_form: ChannelFormState::default(),
+            channels_cache: Vec::new(),
             banner: None,
             command_tx,
             event_rx,
@@ -182,6 +324,10 @@ impl MonitexApp {
 
     fn send(&self, command: Command) {
         let _ = self.command_tx.send(command);
+    }
+
+    fn session(&self) -> Option<Session> {
+        self.session.clone()
     }
 
     fn drain_events(&mut self) {
@@ -205,8 +351,21 @@ impl MonitexApp {
                 self.dash.loading = false;
                 self.last_auto_refresh = Instant::now();
                 self.banner = Some(("conectado".to_owned(), true));
+                if self.channels_cache.is_empty()
+                    && let Some(session) = self.session()
+                {
+                    self.send(Command::LoadChannels { session });
+                }
             }
             Event::Summary(summary) => {
+                if let Some(current) = &self.detail.monitor
+                    && let Some(updated) = summary
+                        .monitors
+                        .iter()
+                        .find(|monitor| monitor.id == current.id)
+                {
+                    self.detail.monitor = Some(updated.clone());
+                }
                 self.dash.summary = Some(summary);
                 self.dash.loading = false;
                 self.last_auto_refresh = Instant::now();
@@ -237,11 +396,28 @@ impl MonitexApp {
                 self.banner = Some(("monitor actualizado".to_owned(), true));
             }
             Event::Channels(channels) => {
+                self.channels_cache = channels.clone();
                 self.channels.channels = channels;
                 self.channels.loading = false;
             }
             Event::Feedback { ok, message } => {
                 self.banner = Some((message, ok));
+            }
+            Event::Saved { message, go } => {
+                self.banner = Some((message, true));
+                self.project_form.loading = false;
+                self.monitor_form.loading = false;
+                self.channel_form.loading = false;
+                self.monitor_form.pending_delete = false;
+                self.channels.pending_delete = None;
+                self.screen = match go {
+                    SavedTarget::Dashboard => {
+                        self.detail = DetailState::default();
+                        Screen::Dashboard
+                    }
+                    SavedTarget::Channels => Screen::Channels,
+                    SavedTarget::Stay => self.screen,
+                };
             }
             Event::Error(message) => {
                 self.dash.loading = false;
@@ -254,6 +430,23 @@ impl MonitexApp {
                     self.login.error = Some("la sesión venció: vuelve a entrar".to_owned());
                     return;
                 }
+                if self.screen.is_form() {
+                    match self.screen {
+                        Screen::ProjectForm => {
+                            self.project_form.error = Some(message.clone());
+                            self.project_form.loading = false;
+                        }
+                        Screen::MonitorForm => {
+                            self.monitor_form.error = Some(message.clone());
+                            self.monitor_form.loading = false;
+                        }
+                        Screen::ChannelForm => {
+                            self.channel_form.error = Some(message.clone());
+                            self.channel_form.loading = false;
+                        }
+                        _ => {}
+                    }
+                }
                 self.banner = Some((message, false));
             }
             Event::LoginFailed(message) => {
@@ -265,7 +458,7 @@ impl MonitexApp {
     }
 
     /// Solo en builds de desarrollo: permite abrir una pantalla concreta al
-    /// cargar (`MONITEX_DEV_SCREEN=detail|channels`) para capturas y pruebas.
+    /// cargar (`MONITEX_DEV_SCREEN=detail|channels|new-monitor|new-channel`).
     #[cfg(debug_assertions)]
     fn maybe_dev_screen(&mut self) {
         let Ok(target) = std::env::var("MONITEX_DEV_SCREEN") else {
@@ -287,6 +480,9 @@ impl MonitexApp {
                 }
             }
             "channels" => self.handle_action(Action::OpenChannels),
+            "new-monitor" => self.handle_action(Action::NewMonitor),
+            "new-channel" => self.handle_action(Action::NewChannel),
+            "new-project" => self.handle_action(Action::NewProject),
             _ => {}
         }
     }
@@ -295,12 +491,44 @@ impl MonitexApp {
     fn maybe_dev_screen(&mut self) {}
 
     fn refresh_dashboard(&mut self) {
-        let Some(session) = self.session.clone() else {
+        let Some(session) = self.session() else {
             return;
         };
         self.dash.loading = true;
         self.last_auto_refresh = Instant::now();
         self.send(Command::Refresh { session });
+    }
+
+    fn open_channels(&mut self) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        self.screen = Screen::Channels;
+        self.channels.loading = true;
+        self.banner = None;
+        self.send(Command::LoadChannels { session });
+    }
+
+    fn open_monitor(&mut self, id: i64) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        if let Some(summary) = &self.dash.summary {
+            self.detail.monitor = summary
+                .monitors
+                .iter()
+                .find(|monitor| monitor.id == id)
+                .cloned();
+        }
+        self.detail.checks.clear();
+        self.detail.incidents.clear();
+        self.detail.loading = true;
+        self.screen = Screen::Detail;
+        self.banner = None;
+        self.send(Command::LoadDetail {
+            session,
+            monitor_id: id,
+        });
     }
 
     pub(crate) fn handle_action(&mut self, action: Action) {
@@ -322,36 +550,8 @@ impl MonitexApp {
                 });
             }
             Action::Refresh => self.refresh_dashboard(),
-            Action::OpenChannels => {
-                let Some(session) = self.session.clone() else {
-                    return;
-                };
-                self.screen = Screen::Channels;
-                self.channels.loading = true;
-                self.banner = None;
-                self.send(Command::LoadChannels { session });
-            }
-            Action::OpenMonitor(id) => {
-                let Some(session) = self.session.clone() else {
-                    return;
-                };
-                if let Some(summary) = &self.dash.summary {
-                    self.detail.monitor = summary
-                        .monitors
-                        .iter()
-                        .find(|monitor| monitor.id == id)
-                        .cloned();
-                }
-                self.detail.checks.clear();
-                self.detail.incidents.clear();
-                self.detail.loading = true;
-                self.screen = Screen::Detail;
-                self.banner = None;
-                self.send(Command::LoadDetail {
-                    session,
-                    monitor_id: id,
-                });
-            }
+            Action::OpenChannels => self.open_channels(),
+            Action::OpenMonitor(id) => self.open_monitor(id),
             Action::BackToDashboard => {
                 self.screen = Screen::Dashboard;
                 self.banner = None;
@@ -360,7 +560,7 @@ impl MonitexApp {
                 }
             }
             Action::ToggleMonitor { id, enabled } => {
-                let Some(session) = self.session.clone() else {
+                let Some(session) = self.session() else {
                     return;
                 };
                 self.send(Command::ToggleMonitor {
@@ -370,8 +570,7 @@ impl MonitexApp {
                 });
             }
             Action::RefreshDetail => {
-                let (Some(session), Some(monitor)) =
-                    (self.session.clone(), self.detail.monitor.clone())
+                let (Some(session), Some(monitor)) = (self.session(), self.detail.monitor.clone())
                 else {
                     return;
                 };
@@ -381,19 +580,197 @@ impl MonitexApp {
                     monitor_id: monitor.id,
                 });
             }
+            Action::EditMonitor => {
+                let Some(monitor) = self.detail.monitor.clone() else {
+                    return;
+                };
+                self.monitor_form = MonitorFormState::from_monitor(&monitor);
+                self.screen = Screen::MonitorForm;
+                self.banner = None;
+            }
+            Action::NewProject => {
+                self.project_form = ProjectFormState::default();
+                self.screen = Screen::ProjectForm;
+                self.banner = None;
+            }
+            Action::SaveProject => {
+                let name = self.project_form.name.trim().to_owned();
+                if name.is_empty() {
+                    self.project_form.error = Some("el nombre es obligatorio".to_owned());
+                    return;
+                }
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.project_form.loading = true;
+                self.project_form.error = None;
+                self.send(Command::CreateProject { session, name });
+            }
+            Action::NewMonitor => {
+                let Some(summary) = &self.dash.summary else {
+                    return;
+                };
+                let project_id = summary.projects.first().map(|project| project.id);
+                self.monitor_form = MonitorFormState {
+                    project_id,
+                    ..MonitorFormState::default()
+                };
+                self.screen = Screen::MonitorForm;
+                self.banner = None;
+                if self.channels_cache.is_empty()
+                    && let Some(session) = self.session()
+                {
+                    self.send(Command::LoadChannels { session });
+                }
+            }
+            Action::SaveMonitor => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                let form = &mut self.monitor_form;
+                let name = form.name.trim().to_owned();
+                if name.is_empty() {
+                    form.error = Some("el nombre es obligatorio".to_owned());
+                    return;
+                }
+                if form.editing.is_some() {
+                    let request = UpdateMonitorRequest {
+                        name: Some(name),
+                        enabled: Some(form.enabled),
+                        interval_s: Some(form.interval_s),
+                        timeout_ms: Some(form.timeout_ms),
+                        retries_down: Some(form.retries_down),
+                        retries_up: Some(form.retries_up),
+                    };
+                    let Some(monitor_id) = form.editing else {
+                        return;
+                    };
+                    form.loading = true;
+                    form.error = None;
+                    self.send(Command::UpdateMonitor {
+                        session,
+                        monitor_id,
+                        request,
+                    });
+                } else {
+                    let target = form.target.trim().to_owned();
+                    if target.is_empty() {
+                        form.error = Some("el target es obligatorio".to_owned());
+                        return;
+                    }
+                    let Some(project_id) = form.project_id else {
+                        form.error = Some("selecciona un proyecto".to_owned());
+                        return;
+                    };
+                    let kind = match form.kind {
+                        1 => monitex_core::MonitorKind::Tcp,
+                        _ => monitex_core::MonitorKind::Http,
+                    };
+                    let method = match form.method {
+                        1 => monitex_core::HttpMethod::Head,
+                        2 => monitex_core::HttpMethod::Post,
+                        _ => monitex_core::HttpMethod::Get,
+                    };
+                    let request = CreateMonitorRequest {
+                        project_id,
+                        name,
+                        kind: kind.as_str().to_owned(),
+                        target,
+                        method: Some(method.as_str().to_owned()),
+                        headers: None,
+                        expected_status: None,
+                        keyword: None,
+                        interval_s: Some(form.interval_s),
+                        timeout_ms: Some(form.timeout_ms),
+                        retries_down: Some(form.retries_down),
+                        retries_up: Some(form.retries_up),
+                        enabled: Some(form.enabled),
+                        channel_ids: Some(form.channel_ids.clone()),
+                    };
+                    form.loading = true;
+                    form.error = None;
+                    self.send(Command::CreateMonitor { session, request });
+                }
+            }
+            Action::RequestDeleteMonitor => {
+                let Some(monitor_id) = self.monitor_form.editing else {
+                    return;
+                };
+                if !self.monitor_form.pending_delete {
+                    self.monitor_form.pending_delete = true;
+                    self.banner =
+                        Some(("pulsa «Borrar» otra vez para confirmar".to_owned(), false));
+                    return;
+                }
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.monitor_form.loading = true;
+                self.send(Command::DeleteMonitor {
+                    session,
+                    monitor_id,
+                });
+            }
+            Action::NewChannel => {
+                self.channel_form = ChannelFormState::default();
+                self.screen = Screen::ChannelForm;
+                self.banner = None;
+            }
+            Action::SaveChannel => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                let request = match build_channel_request(&self.channel_form) {
+                    Ok(request) => request,
+                    Err(error) => {
+                        self.channel_form.error = Some(error);
+                        return;
+                    }
+                };
+                self.channel_form.loading = true;
+                self.channel_form.error = None;
+                self.send(Command::CreateChannel { session, request });
+            }
             Action::RefreshChannels => {
-                let Some(session) = self.session.clone() else {
+                let Some(session) = self.session() else {
                     return;
                 };
                 self.channels.loading = true;
                 self.send(Command::LoadChannels { session });
             }
             Action::TestChannel(id) => {
-                let Some(session) = self.session.clone() else {
+                let Some(session) = self.session() else {
                     return;
                 };
                 self.banner = None;
                 self.send(Command::TestChannel {
+                    session,
+                    channel_id: id,
+                });
+            }
+            Action::ToggleChannel { id, enabled } => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.channels.pending_delete = None;
+                self.send(Command::SetChannelEnabled {
+                    session,
+                    channel_id: id,
+                    enabled,
+                });
+            }
+            Action::RequestDeleteChannel(id) => {
+                if self.channels.pending_delete != Some(id) {
+                    self.channels.pending_delete = Some(id);
+                    self.banner =
+                        Some(("pulsa «Borrar» otra vez para confirmar".to_owned(), false));
+                    return;
+                }
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.channels.pending_delete = None;
+                self.send(Command::DeleteChannel {
                     session,
                     channel_id: id,
                 });
@@ -409,9 +786,69 @@ impl MonitexApp {
                 self.dash = DashboardState::default();
                 self.detail = DetailState::default();
                 self.channels = ChannelsState::default();
+                self.channels_cache.clear();
                 self.banner = None;
             }
         }
+    }
+}
+
+fn build_channel_request(form: &ChannelFormState) -> Result<CreateChannelRequest, String> {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Err("el nombre del canal es obligatorio".to_owned());
+    }
+    if form.kind == 0 {
+        if form.chat_id.trim().is_empty() {
+            return Err("falta el chat_id de Telegram".to_owned());
+        }
+        if !form.token.contains(':') {
+            return Err("el token de Telegram debe ser 123456:ABC...".to_owned());
+        }
+        Ok(CreateChannelRequest {
+            name: name.to_owned(),
+            config: monitex_core::ChannelConfig::Telegram {
+                chat_id: form.chat_id.trim().to_owned(),
+                silent: false,
+            },
+            secret: monitex_core::ChannelSecret::Telegram {
+                bot_token: form.token.trim().to_owned(),
+            },
+        })
+    } else {
+        let to: Vec<String> = form
+            .to
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if form.host.trim().is_empty() || form.from.trim().is_empty() || to.is_empty() {
+            return Err("completa host, remitente y destinatarios".to_owned());
+        }
+        let tls = match form.tls {
+            1 => monitex_core::TlsMode::Implicit,
+            2 => monitex_core::TlsMode::None,
+            _ => monitex_core::TlsMode::StartTls,
+        };
+        Ok(CreateChannelRequest {
+            name: name.to_owned(),
+            config: monitex_core::ChannelConfig::Email {
+                host: form.host.trim().to_owned(),
+                port: form.port,
+                tls,
+                from: form.from.trim().to_owned(),
+                to,
+                username: form.username.trim().to_owned(),
+            },
+            secret: monitex_core::ChannelSecret::Email {
+                password: if form.password.is_empty() {
+                    None
+                } else {
+                    Some(form.password.clone())
+                },
+            },
+        })
     }
 }
 
@@ -427,6 +864,9 @@ impl App for MonitexApp {
             Screen::Dashboard => self.dashboard_ui(ui),
             Screen::Detail => self.detail_ui(ui),
             Screen::Channels => self.channels_ui(ui),
+            Screen::ProjectForm => self.project_form_ui(ui),
+            Screen::MonitorForm => self.monitor_form_ui(ui),
+            Screen::ChannelForm => self.channel_form_ui(ui),
         }
 
         if self.screen == Screen::Dashboard

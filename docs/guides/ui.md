@@ -28,7 +28,8 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
 | **Login** | Servidor + credenciales; error visible; spinner mientras entra |
 | **Dashboard** | Plan y cuotas, monitores con semáforo/latencia/último chequeo, incidentes recientes, botones Actualizar/Canales/Salir |
 | **Detalle** | Estado, configuración, pausar/activar, gráfica de latencia, incidentes y lista de chequeos |
-| **Canales** | Canales configurados, tipo, secreto cifrado y botón **Probar** (envía mensaje real) |
+| **Canales** | Canales configurados, tipo, secreto cifrado, **Probar**, activar/pausar y borrar |
+| **Formularios** | Nuevo proyecto, nuevo/editar monitor (con canales de alerta), nuevo canal (Telegram/email) |
 
 ![Detalle de monitor](../assets/f4-detalle.png)
 
@@ -37,6 +38,19 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
   despiertan la ventana con el `Waker` de CPUI (`src/worker.rs`).
 - Estados: `OK`, `CAÍDO`, `sin datos`, `pausado`; errores como banner rojo.
 - Token inválido/vencido → vuelve al login automáticamente.
+
+## Formularios (F4.1)
+
+- **+ Proyecto**: nombre; el slug se deriva.
+- **+ Monitor**: proyecto, tipo (HTTP/TCP), target, método, nombre, intervalo, timeout,
+  reintentos y **canales de alerta** (se asocian al crear).
+- **Editar monitor** (desde el detalle): nombre, intervalo, timeout, reintentos,
+  activo y borrado con confirmación (dos pasos).
+- **+ Canal**: Telegram (chat_id + token) o SMTP (host, puerto, TLS, remitente,
+  destinatarios, usuario y contraseña). El secreto se cifra en el servidor.
+- Canales: probar, activar/pausar y borrar (confirmación en dos pasos).
+
+![Formulario de monitor](../assets/f4-form-monitor.png)
 
 ## Herramientas de desarrollo
 
@@ -54,11 +68,14 @@ MONITEX_DEV_SCREEN=detail MONITEX_SHOT=/tmp/detail.png \
 `MONITEX_WINDOW_POS="x,y"` permite pedir una posición inicial (el compositor
 puede ignorarla).
 
-## Limitaciones actuales (F4.1)
+## Limitaciones actuales
 
-- Crear/editar/borrar monitores y canales todavía se hace por CLI/API.
-- Sin formulario de alta de proyectos ni selector de tema/idioma.
-- La app de escritorio aún no tiene paquete `.deb`/AppImage (F5).
+- No se puede cambiar el target/tipo/método de un monitor ya creado (borrar y
+  recrear); los canales no se editan (borrar y recrear) ni se gestionan links
+  después de crear el monitor.
+- Sin borrado de proyectos ni selector de tema/idioma.
+- La app de escritorio aún no tiene paquete `.deb`/AppImage (F5) y falta el
+  despliegue en el servidor de pruebas (F5).
 - Móvil pendiente de F6/F7 (la UI ya está separada para reutilizarse).
 
 ## Notas de CPUI

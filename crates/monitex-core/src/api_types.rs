@@ -420,6 +420,15 @@ pub struct CreateMonitorRequest {
     pub retries_up: Option<u8>,
     /// Activo (por defecto true).
     pub enabled: Option<bool>,
+    /// Canales a asociar al crear el monitor.
+    pub channel_ids: Option<Vec<i64>>,
+}
+
+/// Petición de actualización parcial de canal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateChannelRequest {
+    /// Activar o pausar el canal.
+    pub enabled: Option<bool>,
 }
 
 /// Petición de actualización parcial de monitor.

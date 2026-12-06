@@ -18,7 +18,7 @@ cae.
 | **F1** ✅ | Dominio, SQLite, motor de chequeos HTTP/TCP y CLI del servidor |
 | **F2** ✅ | Alertas Telegram + SMTP, secretos cifrados y outbox con reintentos |
 | **F3** ✅ | API HTTP `/api/v1`, login por token, cuotas por plan |
-| **F4** ✅ | UI de escritorio CPUI: login, dashboard, detalle y canales |
+| **F4** ✅ | UI de escritorio CPUI: login, dashboard, detalle, canales y formularios |
 | **F2** | Alertas Telegram + SMTP con outbox y reintentos |
 | **F3** | API `/api/v1`, autenticación, cuentas y planes |
 | **F4** | UI de escritorio completa (Linux primero) |

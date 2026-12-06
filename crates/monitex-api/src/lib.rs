@@ -73,6 +73,10 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/channels",
             get(routes::list_channels).post(routes::create_channel),
         )
+        .route(
+            "/api/v1/channels/{id}",
+            patch(routes::update_channel).delete(routes::delete_channel),
+        )
         .route("/api/v1/channels/{id}/test", post(routes::test_channel))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),

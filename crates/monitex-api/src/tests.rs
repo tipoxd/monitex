@@ -13,7 +13,7 @@ use monitex_core::api_types::{
     ApiErrorBody, ChannelDto, LoginResponse, MeResponse, MonitorDto, PlanInfoDto, ProjectDto,
     SummaryDto,
 };
-use monitex_core::ids::AccountId;
+use monitex_core::ids::{AccountId, ChannelId, MonitorId};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
 
@@ -320,4 +320,103 @@ async fn monitor_inexistente_es_404() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn monitor_con_canales_y_gestion_de_canal() {
+    let (app, store, _account, token) = setup().await;
+
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(r#"{"name":"APIs"}"#.to_owned()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    let channel: ChannelDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/channels",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "name": "TG",
+                        "config": { "type": "telegram", "chat_id": "42", "silent": false },
+                        "secret": { "type": "telegram", "bot_token": "1:a" }
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    let monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "name": "mon",
+                        "kind": "http",
+                        "target": "https://x.dev",
+                        "channel_ids": [channel.id]
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        store
+            .channels_for_monitor(MonitorId::new(monitor.id))
+            .await
+            .unwrap(),
+        vec![ChannelId::new(channel.id)]
+    );
+
+    let paused: ChannelDto = json(
+        app.clone()
+            .oneshot(authed(
+                "PATCH",
+                &format!("/api/v1/channels/{}", channel.id),
+                &token,
+                Some(r#"{"enabled":false}"#.to_owned()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(!paused.enabled);
+
+    let response = app
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/channels/{}", channel.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        store
+            .channels_for_monitor(MonitorId::new(monitor.id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

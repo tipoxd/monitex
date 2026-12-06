@@ -321,6 +321,32 @@ impl Client {
         .await
     }
 
+    /// `PATCH /channels/{id}` (activar/pausar).
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si el canal no existe en la cuenta.
+    pub async fn set_channel_enabled(
+        &self,
+        id: i64,
+        enabled: bool,
+    ) -> Result<ChannelDto, ClientError> {
+        self.call(
+            Method::PATCH,
+            &format!("/channels/{id}"),
+            Some(serde_json::json!({ "enabled": enabled })),
+        )
+        .await
+    }
+
+    /// `DELETE /channels/{id}`.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si el canal no existe en la cuenta.
+    pub async fn delete_channel(&self, id: i64) -> Result<(), ClientError> {
+        self.call_empty(Method::DELETE, &format!("/channels/{id}"))
+            .await
+    }
+
     /// `POST /channels/{id}/test`.
     ///
     /// # Errores

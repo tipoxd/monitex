@@ -9,7 +9,7 @@ use monitex_core::api_types::{
     AccountDto, ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest,
     HealthResponse, HeartbeatDto, IncidentDto, LinkChannelRequest, LoginRequest, LoginResponse,
     MeResponse, MonitorDto, OkResponse, PlanDto, PlanInfoDto, ProjectDto, SummaryDto,
-    UpdateMonitorRequest, UsageDto, UserDto, incident_dto,
+    UpdateChannelRequest, UpdateMonitorRequest, UsageDto, UserDto, incident_dto,
 };
 use monitex_core::channel::{Channel, ChannelSecret, NewChannel};
 use monitex_core::ids::{ChannelId, MonitorId, ProjectId};
@@ -276,6 +276,10 @@ pub async fn create_monitor(
         .validate(&plan)
         .map_err(|error| ApiError::validation(error.to_string()))?;
     let monitor = state.store.create_monitor(&new_monitor).await?;
+    for channel_id in request.channel_ids.unwrap_or_default() {
+        let channel = owned_channel(&state, &ctx.account, channel_id).await?;
+        state.store.link_channel(monitor.id, channel.id).await?;
+    }
     Ok(Json(monitor_dto(&state, &monitor).await?))
 }
 
@@ -450,6 +454,38 @@ pub async fn create_channel(
         .create_channel(&new_channel, Some(&secret_enc))
         .await?;
     Ok(Json(ChannelDto::from(&channel)))
+}
+
+/// `PATCH /api/v1/channels/{id}`.
+///
+/// # Errores
+/// 404 si el canal no es de la cuenta.
+pub async fn update_channel(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+    Json(request): Json<UpdateChannelRequest>,
+) -> JsonResult<ChannelDto> {
+    let channel = owned_channel(&state, &ctx.account, id).await?;
+    if let Some(enabled) = request.enabled {
+        state.store.set_channel_enabled(channel.id, enabled).await?;
+    }
+    let updated = state.store.channel(channel.id).await?;
+    Ok(Json(ChannelDto::from(&updated)))
+}
+
+/// `DELETE /api/v1/channels/{id}`.
+///
+/// # Errores
+/// 404 si el canal no es de la cuenta.
+pub async fn delete_channel(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let channel = owned_channel(&state, &ctx.account, id).await?;
+    state.store.delete_channel(channel.id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /api/v1/channels/{id}/test`.

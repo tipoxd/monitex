@@ -5,6 +5,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F4.1 — formularios en la UI)
+
+- Alta de proyectos y monitores desde la app, incluyendo selección de canales
+  de alerta al crear el monitor.
+- Edición de monitor (nombre, intervalo, timeout, reintentos, activo) y borrado
+  con confirmación en dos pasos.
+- Alta de canales Telegram/SMTP desde la app; probar, activar/pausar y borrar
+  canales (API `PATCH/DELETE /channels/{id}`).
+- API: `channel_ids` al crear monitor; cliente HTTP con `set_channel_enabled` y
+  `delete_channel`; 12 tests de API.
+
 ### Añadido (F4 — app de escritorio)
 
 - `monitex-client`: cliente HTTP tipado sobre los DTOs compartidos.
