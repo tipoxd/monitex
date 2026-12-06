@@ -29,4 +29,4 @@ EXPOSE 8787
 ENV MONITEX_BIND=0.0.0.0:8787 \
     MONITEX_DB=/data/monitex.db
 
-ENTRYPOINT ["/usr/local/bin/monitex-server"]
+ENTRYPOINT ["/usr/local/bin/monitex-server", "run"]

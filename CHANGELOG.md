@@ -5,6 +5,20 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F5 — empaquetado y despliegue)
+
+- `scripts/package-linux.sh`: release + `tar.gz` y `.deb` (en Debian/Ubuntu).
+- `deploy/install-user.sh` + `deploy/monitex-user.service`: instalación como
+  servicio systemd de usuario, sin root, con env y clave maestra autogenerada.
+- Unidades systemd corregidas (`ExecStart ... run`) y Dockerfile con `run`.
+- Servidor desplegado en `192.168.100.31` (Ubuntu 22.04) como servicio de
+  usuario con linger; API accesible en la LAN y motor chequeando.
+- `dist/monitex-server_0.1.0_amd64.deb` generado en el host Ubuntu (glibc
+  compatible) y `dist/monitex-linux-0.1.0-x86_64.tar.gz` local.
+- UI verificada contra el servidor remoto (captura `docs/assets/f5-remoto.png`).
+- Guía de empaquetado con aviso de glibc y pendientes (AppImage/desktop deb en
+  CI, Windows/Android en F6).
+
 ### Añadido (F4.1 — formularios en la UI)
 
 - Alta de proyectos y monitores desde la app, incluyendo selección de canales

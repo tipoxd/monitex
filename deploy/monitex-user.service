@@ -1,0 +1,19 @@
+# Servicio de usuario (sin root). Útil en servidores de prueba o equipos
+# personales: systemctl --user enable --now monitex
+#
+# Para que siga corriendo sin sesión abierta: sudo loginctl enable-linger $USER
+[Unit]
+Description=Monitex uptime monitor (servicio de usuario)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/monitex/monitex.env
+ExecStart=%h/.local/bin/monitex-server run
+Restart=always
+RestartSec=5
+WorkingDirectory=%h
+
+[Install]
+WantedBy=default.target

@@ -21,6 +21,7 @@ El **por qué / para qué / estado** vive en el vault de Obsidian
 | [guides/uso-cli.md](guides/uso-cli.md) | Crear proyectos/monitores y chequear desde la CLI |
 | [guides/api.md](guides/api.md) | API `/api/v1`, auth por token y cuotas |
 | [guides/ui.md](guides/ui.md) | App de escritorio CPUI: pantallas y uso |
+| [guides/empaquetado.md](guides/empaquetado.md) | Tar.gz/.deb, glibc y pendientes (AppImage/Windows/Android) |
 | [guides/development.md](guides/development.md) | Flujo de trabajo, estilo y checklist de PR |
 | [guides/deployment.md](guides/deployment.md) | VPS, systemd, docker y UI remota |
 | [guides/renombrar.md](guides/renombrar.md) | Cambiar nombre y logo del producto |
