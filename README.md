@@ -1,5 +1,9 @@
 # Monitex
 
+[![CI](https://github.com/tipoxd/monitex/actions/workflows/ci.yml/badge.svg)](https://github.com/tipoxd/monitex/actions/workflows/ci.yml)
+[![Release](https://github.com/tipoxd/monitex/actions/workflows/release.yml/badge.svg)](https://github.com/tipoxd/monitex/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Tu panel de uptime: self-hosted o en la nube.** Vigila APIs (Laravel,
 Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
 cae.
