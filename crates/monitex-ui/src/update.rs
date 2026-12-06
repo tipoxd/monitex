@@ -283,10 +283,18 @@ fn launch_restart(
 pub async fn install(info: &UpdateInfo) -> Result<InstallOutcome, String> {
     #[cfg(target_os = "android")]
     {
-        if cpui::install_apk_from_url(&info.url) {
+        let bytes = download(info).await?;
+        let dir = cpui::files_dir()
+            .ok_or_else(|| "no se pudo obtener el directorio de la app".to_owned())?;
+        let path = PathBuf::from(dir).join("monitex-update.apk");
+        std::fs::write(&path, &bytes)
+            .map_err(|error| format!("no se pudo guardar el APK: {error}"))?;
+        if cpui::install_apk_file(&path.to_string_lossy()) {
             return Ok(InstallOutcome::InstallerOpened);
         }
-        return Err("no se pudo abrir el instalador del sistema".to_owned());
+        return Err(
+            "no se pudo abrir el instalador; revisa el permiso de apps desconocidas".to_owned(),
+        );
     }
     #[cfg(not(target_os = "android"))]
     {

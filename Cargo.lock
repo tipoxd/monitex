@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-api"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "argon2",
  "axum",
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-client"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "monitex-core",
  "reqwest",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "serde",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "cpui",
  "monitex-core",
@@ -2216,7 +2216,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-engine"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "image",
@@ -2233,7 +2233,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-mobile"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "cpui",
  "monitex-ui",
@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-notify"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-server"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -2276,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-store"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "monitex-core",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "monitex-ui"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "cpui",
  "flate2",

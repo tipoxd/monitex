@@ -43,6 +43,10 @@ actualizaciones in-app funcionan.
 
 Notas:
 
+- Android usa `FileProvider` + `ACTION_VIEW` (más compatible que
+  `PackageInstaller` en Samsung) y descarga el APK desde Rust verificando el
+  SHA-256 antes de entregarlo al instalador; los errores se muestran con Toast
+  y en el diálogo.
 - En Android el sistema **siempre** muestra el diálogo de instalación; no existe
   instalación silenciosa para APK sideloaded. Requiere permitir “instalar apps
   desconocidas” para Monitex (`REQUEST_INSTALL_PACKAGES`).

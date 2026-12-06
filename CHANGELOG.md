@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (instalador Android, 0.1.6/0.1.7)
+
+- El APK se descarga en Rust (con verificación SHA-256) y se entrega al
+  instalador vía `FileProvider` + `ACTION_VIEW`; antes `PackageInstaller` fallaba
+  en Samsung sin mostrar error.
+- Errores visibles con Toast/logcat y en el diálogo de actualización.
+- `MonitexFileProvider` declarado en el manifiesto (authority
+  `dev.monitex.app.updates`).
+
 ### Añadido (versión visible, 0.1.5)
 
 - La pantalla **Cuenta** muestra `Monitex v0.1.5` y el estado de las

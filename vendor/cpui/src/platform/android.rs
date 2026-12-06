@@ -97,6 +97,21 @@ pub(crate) fn take_text_events() -> Vec<TextEvent> {
     std::mem::take(&mut *TEXT_EVENTS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Pide a `CpuiActivity` instalar un APK ya descargado (content:// + instalador).
+pub fn install_apk_file(path: &str) -> bool {
+    with_activity(|env, activity| {
+        let path = JObject::from(env.new_string(path)?);
+        let result = env.call_method(
+            activity,
+            jni_str!("installApkFile"),
+            jni_sig!("(Ljava/lang/String;)Z"),
+            &[JValue::Object(&path)],
+        )?;
+        result.z()
+    })
+    .unwrap_or(false)
+}
+
 /// Pide a `CpuiActivity` descargar e instalar un APK (actualización in-app).
 /// Devuelve `false` si la actividad no está disponible.
 pub fn install_apk_from_url(url: &str) -> bool {
