@@ -14,6 +14,7 @@ use monitex_core::api_types::{
 };
 
 use crate::session::Session;
+use crate::update::{InstallOutcome, UpdateInfo};
 
 /// A dónde volver después de guardar un formulario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +108,13 @@ pub enum Command {
         session: Session,
         /// Configuración.
         request: CreateMonitorRequest,
+    },
+    /// Comprobar si hay una actualización en GitHub.
+    CheckUpdate,
+    /// Descargar e instalar una actualización.
+    InstallUpdate {
+        /// Datos de la release.
+        info: UpdateInfo,
     },
     /// Pedir un código de recuperación de contraseña.
     ForgotPassword {
@@ -271,6 +279,17 @@ pub enum Event {
     SecurityInfo(monitex_core::api_types::SecurityInfoResponse),
     /// Secreto 2FA generado para activar.
     TwoFactorSetup(monitex_core::api_types::TwoFactorSetupResponse),
+    /// Actualización disponible.
+    UpdateAvailable(UpdateInfo),
+    /// Actualización aplicada (o instalador abierto en Android).
+    UpdateInstalled {
+        /// Mensaje para mostrar.
+        message: String,
+        /// ¿La app se reiniciará sola? (Linux/Windows)
+        restart: bool,
+    },
+    /// Fallo al actualizar.
+    UpdateFailed(String),
     /// Error general.
     Error(String),
     /// Login fallido (se muestra en la pantalla de login).
@@ -478,6 +497,29 @@ async fn execute(command: Command) -> Vec<Event> {
                 Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
             }
         }
+        Command::CheckUpdate => {
+            let current = std::env::var("MONITEX_UPDATE_CURRENT")
+                .unwrap_or_else(|_| monitex_core::VERSION.to_owned());
+            match crate::update::check(&current).await {
+                Ok(Some(info)) => vec![Event::UpdateAvailable(info)],
+                Ok(None) => Vec::new(),
+                Err(error) => {
+                    eprintln!("monitex: comprobar actualización: {error}");
+                    Vec::new()
+                }
+            }
+        }
+        Command::InstallUpdate { info } => match crate::update::install(&info).await {
+            Ok(InstallOutcome::Restarted) => vec![Event::UpdateInstalled {
+                message: "actualización aplicada; reiniciando…".to_owned(),
+                restart: true,
+            }],
+            Ok(InstallOutcome::InstallerOpened) => vec![Event::UpdateInstalled {
+                message: "instalador abierto: confirma la instalación del APK".to_owned(),
+                restart: false,
+            }],
+            Err(error) => vec![Event::UpdateFailed(error)],
+        },
         Command::ForgotPassword { server, email } => {
             let api = Client::new(server);
             match api.forgot_password(&email).await {

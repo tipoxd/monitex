@@ -84,7 +84,9 @@ Paquetes: `dist/monitex-linux-0.1.0-x86_64.tar.gz` y
 `dist/monitex-server_0.1.0_amd64.deb`. Detalle:
 [empaquetado](docs/guides/empaquetado.md).
 
-Guías: [empezar](docs/guides/getting-started.md) ·
+Actualizaciones: la app avisa y se actualiza desde GitHub Releases
+(ver [actualizaciones](docs/guides/actualizaciones.md)). Guías:
+[empezar](docs/guides/getting-started.md) ·
 [CLI del servidor](docs/guides/uso-cli.md) · [API HTTP](docs/guides/api.md) ·
 [App de escritorio](docs/guides/ui.md).
 

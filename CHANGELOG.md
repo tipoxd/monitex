@@ -5,6 +5,26 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (actualizaciones desde GitHub)
+
+- Comprobación de `releases/latest` al arrancar (y cada 6 h), comparación
+  semver, verificación del SHA-256 del asset y diálogo con novedades y botones
+  **Actualizar ahora / Más tarde**.
+- Linux: reemplazo del binario/AppImage y relanzado con un script; si la
+  carpeta no es escribible (`.deb`/sistema) avisa y no toca nada.
+- Windows: descarga del ZIP, helper `.cmd` con rollback que espera al cierre,
+  reemplaza el `.exe` y relanza.
+- Android: descarga del APK y lanzamiento del instalador del sistema
+  (`PackageInstaller`) desde `CpuiActivity`; permiso
+  `REQUEST_INSTALL_PACKAGES`.
+- CI: job Android en el release y asset `SHA256SUMS`; versión 0.1.1.
+- Variable `MONITEX_GITHUB_TOKEN` opcional para repos privados y
+  `MONITEX_UPDATE_CURRENT` para pruebas.
+- Verificado end-to-end en Linux: descarga del `tar.gz`, digest correcto,
+  reemplazo del ejecutable y hash idéntico al binario del release; diálogo real
+  contra GitHub validado. Android compila con `PackageInstaller` (instalación
+  real pendiente de probar en dispositivo).
+
 ### Añadido (QR para 2FA)
 
 - La pantalla Cuenta dibuja un **código QR** de la URI `otpauth://` al

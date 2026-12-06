@@ -18,6 +18,15 @@ serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
 qrcode.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+
+[target.'cfg(all(unix, not(target_os = "android"), not(target_vendor = "apple")))'.dependencies]
+flate2.workspace = true
+tar.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+zip.workspace = true
 
 [dev-dependencies]
 png = "0.17"

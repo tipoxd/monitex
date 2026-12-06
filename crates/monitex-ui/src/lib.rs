@@ -24,6 +24,7 @@
 pub mod format;
 pub mod screens;
 pub mod session;
+pub mod update;
 pub mod widgets;
 pub mod worker;
 
@@ -40,6 +41,7 @@ use monitex_core::api_types::{
 };
 
 use session::Session;
+use update::UpdateInfo;
 use worker::{Command, Event, SavedTarget};
 
 /// Pantalla visible.
@@ -134,6 +136,10 @@ pub(crate) enum Action {
     EnableTwoFactor,
     /// Desactivar 2FA.
     DisableTwoFactor,
+    /// Descargar e instalar la actualización disponible.
+    InstallUpdate,
+    /// Cerrar el diálogo de actualización.
+    DismissUpdate,
     /// Confirmar el borrado del proyecto pendiente.
     ConfirmDeleteProject,
     Logout,
@@ -418,6 +424,14 @@ pub struct MonitexApp {
     pub(crate) icons: HashMap<i64, Option<cpui::Bitmap>>,
     /// Peticiones de icono en curso.
     pub(crate) icons_loading: HashSet<i64>,
+    /// Actualización disponible (si la hay).
+    pub(crate) update: Option<UpdateInfo>,
+    /// El diálogo de actualización está abierto.
+    pub(crate) update_dialog: bool,
+    /// Se está descargando/aplicando una actualización.
+    pub(crate) update_installing: bool,
+    /// Última comprobación de actualización.
+    pub(crate) last_update_check: Instant,
     pub(crate) dev_open_delete_dialog: bool,
     pub(crate) project_rects: Vec<(cpui::Rect, i64)>,
     command_tx: Sender<Command>,
@@ -465,6 +479,10 @@ impl MonitexApp {
             pending_project_delete: None,
             icons: HashMap::new(),
             icons_loading: HashSet::new(),
+            update: None,
+            update_dialog: false,
+            update_installing: false,
+            last_update_check: Instant::now(),
             dev_open_delete_dialog: false,
             project_rects: Vec::new(),
             command_tx,
@@ -516,6 +534,22 @@ impl MonitexApp {
                 monitors: vec!["api-pagos".to_owned(), "web-caida".to_owned()],
             });
             app.dev_open_delete_dialog = true;
+        }
+        // Comprobación de actualización al arrancar (no bloquea la UI).
+        app.last_update_check = Instant::now();
+        app.send(Command::CheckUpdate);
+        // Solo para capturas: diálogo de actualización con datos de ejemplo.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("MONITEX_DEV_UPDATE").is_some() {
+            app.update = Some(UpdateInfo {
+                version: "0.1.1".to_owned(),
+                tag: "v0.1.1".to_owned(),
+                notes: "· QR para configurar 2FA\n· Aviso y actualización desde la app\n· Mejoras de seguridad".to_owned(),
+                asset: "monitex-linux-0.1.1-x86_64.tar.gz".to_owned(),
+                url: "https://github.com/tipoxd/monitex/releases".to_owned(),
+                digest: None,
+            });
+            app.update_dialog = true;
         }
         #[cfg(feature = "android-demo")]
         if let (Some(server), Some(email), Some(password)) = (
@@ -718,6 +752,23 @@ impl MonitexApp {
                 self.icons.clear();
                 self.icons_loading.clear();
                 self.banner = None;
+            }
+            Event::UpdateAvailable(info) => {
+                if !self.update_installing {
+                    self.update = Some(info);
+                    self.update_dialog = true;
+                }
+            }
+            Event::UpdateInstalled { message, restart } => {
+                self.update_installing = false;
+                self.banner = Some((message, true));
+                if restart {
+                    std::process::exit(0);
+                }
+            }
+            Event::UpdateFailed(message) => {
+                self.update_installing = false;
+                self.banner = Some((message, false));
             }
             Event::SecurityInfo(info) => {
                 self.account.loading = false;
@@ -1234,6 +1285,17 @@ impl MonitexApp {
                     code: self.account.disable_code.trim().to_owned(),
                 });
             }
+            Action::InstallUpdate => {
+                let Some(info) = self.update.clone() else {
+                    return;
+                };
+                self.update_installing = true;
+                self.banner = Some(("descargando actualización…".to_owned(), true));
+                self.send(Command::InstallUpdate { info });
+            }
+            Action::DismissUpdate => {
+                self.update_dialog = false;
+            }
             Action::Logout => {
                 if let Some(session) = self.session.take() {
                     self.send(Command::Logout { session });
@@ -1322,6 +1384,51 @@ impl App for MonitexApp {
             *slot = Some(ui.waker());
         }
         self.drain_events();
+        if self.update.is_none()
+            && !self.update_installing
+            && self.last_update_check.elapsed() >= Duration::from_secs(6 * 3600)
+        {
+            self.last_update_check = Instant::now();
+            self.send(Command::CheckUpdate);
+        }
+        if self.update_dialog
+            && let Some(info) = self.update.clone()
+        {
+            ui.open_dialog("update");
+            let mut action = None;
+            ui.dialog("update")
+                .title("Actualización disponible")
+                .children(|ui| {
+                    ui.text(format_args!(
+                        "Monitex {} → {}",
+                        monitex_core::VERSION,
+                        info.version
+                    ));
+                    ui.text("Novedades:").text_sm().muted();
+                    ui.scroll().w_fill().max_h(240).children(|ui| {
+                        ui.text(&info.notes);
+                    });
+                    if ui
+                        .button("Actualizar ahora")
+                        .primary()
+                        .w_fill()
+                        .loading(self.update_installing)
+                        .disabled(self.update_installing)
+                        .clicked()
+                    {
+                        action = Some(Action::InstallUpdate);
+                    }
+                    if ui.button("Más tarde").ghost().w_fill().clicked() {
+                        action = Some(Action::DismissUpdate);
+                    }
+                });
+            if !ui.is_dialog_open("update") {
+                self.update_dialog = false;
+            }
+            if let Some(action) = action {
+                self.handle_action(action);
+            }
+        }
 
         match self.screen {
             Screen::Login => self.login_ui(ui),

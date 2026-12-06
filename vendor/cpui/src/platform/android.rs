@@ -97,6 +97,22 @@ pub(crate) fn take_text_events() -> Vec<TextEvent> {
     std::mem::take(&mut *TEXT_EVENTS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Pide a `CpuiActivity` descargar e instalar un APK (actualización in-app).
+/// Devuelve `false` si la actividad no está disponible.
+pub fn install_apk_from_url(url: &str) -> bool {
+    with_activity(|env, activity| {
+        let url = JObject::from(env.new_string(url)?);
+        env.call_method(
+            activity,
+            jni_str!("installApkFromUrl"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&url)],
+        )?;
+        Ok(())
+    })
+    .is_some()
+}
+
 /// With `CpuiActivity`, starts or ends text input by focus (restarting if `switched`) and returns
 /// true.
 pub(crate) fn sync_text_input(focused: bool, switched: bool) -> bool {
