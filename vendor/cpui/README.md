@@ -4,11 +4,14 @@ Copiado de `cpui 0.1.3` (Apache-2.0, autor original DEEIX AI) desde crates.io.
 
 ## Parche aplicado
 
-`src/platform/linux.rs`: la ventana X11 que usa para el portapapeles se creaba
-como `InputOnly` y **sin mapear**. KWin (KDE Wayland, vía XWayland) rechaza las
-peticiones `ConvertSelection` de ventanas no mapeadas, así que Ctrl+V no pegaba
-nada en la app (devolvía `None`). El parche crea una ventana `InputOutput` de
-1×1 en (-1,-1), mapeada y con `override_redirect`, que no se ve.
+`src/platform/linux.rs`: el portapapeles usa ahora `wl-paste`/`wl-copy`
+(wl-clipboard) cuando `WAYLAND_DISPLAY` está definido. Motivos: (1) la ventana
+X11 que usaba CPUI (`InputOnly` sin mapear) no era aceptada por KWin; mapearla
+como `InputOutput` normal arreglaba el pegado pero KWin la trataba como ventana
+gestionada y aparecía un destello/pantalla negra al pulsar Ctrl+V. (2) El camino
+X11 queda como respaldo (mapeado 1×1) para sesiones X11 o sin wl-clipboard.
+
+Requisito en Wayland: paquete `wl-clipboard` (`wl-copy`/`wl-paste`).
 
 ## Mantenimiento
 

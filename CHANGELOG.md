@@ -5,6 +5,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (portapapeles en Wayland)
+
+- Ctrl+V abría un destello/pantalla negra en KDE Wayland: el fork de CPUI mapea
+  una ventana X11 para el portapapeles y KWin la gestionaba como ventana
+  normal. En Wayland ahora se usa `wl-paste`/`wl-copy` (nativo) y **no se crea
+  ninguna ventana X11**; el camino X11 queda como respaldo. Requiere el paquete
+  `wl-clipboard` (ya instalado en CachyOS/Arch y habitual en KDE/GNOME).
+
 ### Añadido (validación en emulador Android)
 
 - `scripts/package-android.sh` acepta `ABI` (arm64-v8a, x86_64, armeabi-v7a)

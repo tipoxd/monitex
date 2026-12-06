@@ -1,5 +1,10 @@
-//! Clipboard text on Linux and other Unix desktops via the X11 `CLIPBOARD` selection (through
-//! `XWayland` on Wayland). File dialogs are in [`file_dialog`].
+//! Clipboard text on Linux and other Unix desktops.
+//!
+//! PARCHE MONITEX: en sesiones Wayland se usa `wl-paste`/`wl-copy` (wl-clipboard),
+//! que es nativo y evita la ventana X11 que KWin gestionaba como ventana normal
+//! (producía un destello/pantalla negra al pulsar Ctrl+V). El camino X11 queda
+//! como respaldo para sesiones X11 o si `wl-clipboard` no está instalado.
+//! File dialogs are in [`file_dialog`].
 //!
 //! A background thread owns the connection, serving our text and receiving others'. Incremental
 //! transfer of text over the X11 request limit is not supported.
@@ -77,6 +82,7 @@ fn connect() -> Option<&'static X11> {
         COPY_FROM_PARENT,
         &CreateWindowAux::new()
             .background_pixel(0)
+            .override_redirect(1)
             .event_mask(x11rb::protocol::xproto::EventMask::STRUCTURE_NOTIFY),
     )
     .ok()?;
@@ -185,7 +191,70 @@ fn received(x: &X11, property: Atom) -> Option<String> {
     (reply.type_ != x.atoms.incr).then(|| String::from_utf8_lossy(&reply.value).into_owned())
 }
 
+/// Último texto copiado por la app (Wayland), para que un pegado inmediato sea
+/// consistente aunque `wl-copy` aún no haya tomado la selección.
+static OWNED_TEXT: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+/// Vida del texto copiado en caché.
+const OWNED_TTL: Duration = Duration::from_secs(1);
+
+/// Lee el portapapeles con `wl-paste` si es una sesión Wayland.
+fn wayland_text() -> Option<String> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    let output = std::process::Command::new("wl-paste")
+        .arg("--no-newline")
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Escribe el portapapeles con `wl-copy` si es una sesión Wayland.
+fn wayland_set_text(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return false;
+    }
+    let Ok(mut child) = Command::new("wl-copy")
+        .arg("--foreground")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let written = child.stdin.take().is_some_and(|mut stdin| {
+        stdin.write_all(text.as_bytes()).is_ok()
+        // El stdin se cierra aquí (EOF): `wl-copy` toma la selección.
+    });
+    if !written {
+        return false;
+    }
+    // `wl-copy` se queda sirviendo la selección; se recoge al terminar.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    true
+}
+
 pub(crate) fn text() -> Option<String> {
+    if let Ok(mut owned) = OWNED_TEXT.lock() {
+        match owned.as_ref() {
+            Some((text, at)) if at.elapsed() < OWNED_TTL => return Some(text.clone()),
+            Some(_) => *owned = None,
+            None => {}
+        }
+    }
+    if let Some(text) = wayland_text() {
+        return Some(text);
+    }
     let x = (*X.get_or_init(connect))?;
     if let Some(text) = x.owned.lock().unwrap_or_else(PoisonError::into_inner).clone() {
         return Some(text);
@@ -204,6 +273,12 @@ pub(crate) fn text() -> Option<String> {
 }
 
 pub(crate) fn set_text(text: &str) {
+    if wayland_set_text(text) {
+        if let Ok(mut owned) = OWNED_TEXT.lock() {
+            *owned = Some((text.to_owned(), std::time::Instant::now()));
+        }
+        return;
+    }
     let Some(x) = *X.get_or_init(connect) else {
         return;
     };
