@@ -4,10 +4,12 @@
 //! cambiar a Postgres más adelante es un adaptador nuevo (ADR 0003).
 
 use crate::account::Account;
+use crate::channel::{Channel, NewChannel};
 use crate::check::{CheckResult, CheckSnapshot, ErrorKind};
-use crate::ids::{AccountId, IncidentId, MonitorId, ProjectId};
-use crate::incident::{Incident, IncidentEvent};
+use crate::ids::{AccountId, ChannelId, EventId, IncidentId, MonitorId, ProjectId};
+use crate::incident::{Incident, IncidentEvent, IncidentEventKind};
 use crate::monitor::{Monitor, NewMonitor};
+use crate::outbox::{OutboxEntry, OutboxItem};
 use crate::plan::Plan;
 use crate::project::{NewProject, Project};
 use crate::time::Timestamp;
@@ -124,10 +126,92 @@ pub trait Store: Clone + Send + Sync + 'static {
         resolved_at: Timestamp,
     ) -> Result<(), StorageError>;
 
-    /// Añade un evento a la bitácora del incidente.
+    /// Añade un evento a la bitácora del incidente y devuelve su id.
     async fn insert_event(
         &self,
         incident: IncidentId,
         event: &IncidentEvent,
+    ) -> Result<EventId, StorageError>;
+
+    /// Un proyecto por id (para renderizar mensajes).
+    async fn project(&self, id: ProjectId) -> Result<Project, StorageError>;
+
+    /// Último evento de un tipo dentro de un incidente.
+    async fn last_event_at(
+        &self,
+        incident: IncidentId,
+        kind: IncidentEventKind,
+    ) -> Result<Option<Timestamp>, StorageError>;
+
+    /// Crea un canal; `secret_enc` es el secreto ya cifrado (o `None`).
+    async fn create_channel(
+        &self,
+        new: &NewChannel,
+        secret_enc: Option<&[u8]>,
+    ) -> Result<Channel, StorageError>;
+
+    /// Canales de una cuenta.
+    async fn list_channels(&self, account: AccountId) -> Result<Vec<Channel>, StorageError>;
+
+    /// Un canal por id.
+    async fn channel(&self, id: ChannelId) -> Result<Channel, StorageError>;
+
+    /// Secreto cifrado de un canal.
+    async fn channel_secret(&self, id: ChannelId) -> Result<Option<Vec<u8>>, StorageError>;
+
+    /// Activa/desactiva un canal.
+    async fn set_channel_enabled(&self, id: ChannelId, enabled: bool) -> Result<(), StorageError>;
+
+    /// Asocia un canal a un monitor (idempotente).
+    async fn link_channel(
+        &self,
+        monitor: MonitorId,
+        channel: ChannelId,
     ) -> Result<(), StorageError>;
+
+    /// Canales asociados a un monitor.
+    async fn channels_for_monitor(
+        &self,
+        monitor: MonitorId,
+    ) -> Result<Vec<ChannelId>, StorageError>;
+
+    /// Encola una notificación y devuelve su id.
+    async fn enqueue_notification(
+        &self,
+        account: AccountId,
+        incident_event: EventId,
+        channel: ChannelId,
+        payload_json: &str,
+        now: Timestamp,
+    ) -> Result<i64, StorageError>;
+
+    /// Notificaciones pendientes cuya hora de reintento ya llegó.
+    async fn due_notifications(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> Result<Vec<OutboxItem>, StorageError>;
+
+    /// Marca una notificación como enviada.
+    async fn mark_notification_sent(&self, id: i64, sent_at: Timestamp)
+    -> Result<(), StorageError>;
+
+    /// Reprograma una notificación fallida.
+    async fn mark_notification_failed(
+        &self,
+        id: i64,
+        attempts: i64,
+        next_attempt_at: Timestamp,
+        error: &str,
+    ) -> Result<(), StorageError>;
+
+    /// Descarta una notificación (error permanente o reintentos agotados).
+    async fn mark_notification_dead(&self, id: i64, error: &str) -> Result<(), StorageError>;
+
+    /// Últimas entradas del outbox de una cuenta (diagnóstico).
+    async fn outbox_entries(
+        &self,
+        account: AccountId,
+        limit: u32,
+    ) -> Result<Vec<OutboxEntry>, StorageError>;
 }

@@ -92,7 +92,7 @@ La UI se aísla en `monitex-ui` para poder cambiarla sin tocar el motor
 |---|---|---|
 | F0 | Base del repo, marca, docs, ventana mínima | ✅ 2026-12-05 |
 | F1 | Dominio + SQLite + motor + probes + CLI | ✅ 2026-12-05 |
-| F2 | Telegram + SMTP + outbox | pendiente |
+| F2 | Telegram + SMTP + outbox | ✅ 2026-12-06 |
 | F3 | API + auth + cuentas/planes | pendiente |
 | F4 | UI de escritorio completa | pendiente |
 | F5 | Empaquetado, deploy y runbooks | pendiente |

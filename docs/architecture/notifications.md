@@ -3,6 +3,8 @@
 Objetivo: que un aviso de caída llegue **una vez, a tiempo y por el canal
 correcto**, y que un fallo de red no lo haga desaparecer.
 
+**Estado:** implementado en F2 (Telegram y SMTP; webhook en F8).
+
 ## 1. Canales v1
 
 | Canal | Config (no secreta) | Secreto cifrado | Extra |
@@ -49,6 +51,7 @@ después      → status=failed + alerta en la UI (canal "roto")
 - Clave natural: `(incident_event_id, channel_id)`. Un mismo evento no se
   envía dos veces al mismo canal aunque el worker se reinicie.
 - Telegram: se envía con `disable_notification` si el canal es "silent".
+- `MONITEX_TELEGRAM_API_BASE` permite apuntar a un proxy o mock (tests/dev).
 - Los recordatorios generan un evento nuevo (no repiten el original).
 
 ## 5. Contenido de los mensajes

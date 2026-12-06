@@ -17,13 +17,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use monitex_core::check::{CheckResult, ErrorKind};
-use monitex_core::ids::MonitorId;
+use monitex_core::ids::{EventId, MonitorId};
 use monitex_core::incident::{IncidentEvent, IncidentEventKind, Transition, decide};
 use monitex_core::monitor::{Monitor, MonitorKind};
+use monitex_core::notification::{
+    REMINDER_MINUTES_DEFAULT, RenderedMessage, render_incident_opened, render_incident_resolved,
+    render_reminder,
+};
 use monitex_core::repo::{MonitorFilter, StorageError, Store};
 use monitex_core::time::{Clock, Timestamp};
 use tokio::sync::Semaphore;
 
+pub mod outbox;
+pub use outbox::{DefaultFactory, NotifierFactory, OutboxWorker};
 pub use probe::{Probe, Probes};
 
 /// Errores del motor.
@@ -32,6 +38,12 @@ pub enum EngineError {
     /// Falla de persistencia.
     #[error(transparent)]
     Storage(#[from] StorageError),
+    /// Falla al preparar/enviar una notificación.
+    #[error(transparent)]
+    Notify(#[from] monitex_notify::NotifyError),
+    /// Payload de notificación inválido en el outbox.
+    #[error("payload inválido: {0}")]
+    Payload(String),
 }
 
 /// Chequeos simultáneos máximos en `run_forever`.
@@ -64,6 +76,7 @@ pub struct Engine<S: Store, P: Probe, C: Clock> {
     store: S,
     probe: P,
     clock: C,
+    reminder_minutes: u32,
 }
 
 impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
@@ -73,7 +86,14 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
             store,
             probe,
             clock,
+            reminder_minutes: REMINDER_MINUTES_DEFAULT,
         }
+    }
+
+    /// Cambia los minutos entre recordatorios de una caída abierta.
+    pub fn with_reminder_minutes(mut self, minutes: u32) -> Self {
+        self.reminder_minutes = minutes.max(1);
+        self
     }
 
     /// Acceso al almacenamiento (para la CLI y tests).
@@ -119,7 +139,8 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
                     .store
                     .insert_incident(monitor.id, *cause, checked_at)
                     .await?;
-                self.store
+                let event = self
+                    .store
                     .insert_event(
                         incident.id,
                         &IncidentEvent {
@@ -135,11 +156,21 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
                     cause = %cause.map(ErrorKind::as_str).unwrap_or("desconocido"),
                     "incidente abierto"
                 );
+                let project_name = self.project_name(monitor).await;
+                let message = render_incident_opened(
+                    &monitor.name,
+                    &project_name,
+                    &monitor.target,
+                    *cause,
+                    checked_at,
+                );
+                self.enqueue_for_event(monitor, &message, event).await?;
             }
             Transition::Resolve { failed_for_ms } => {
                 if let Some(incident) = &open {
                     self.store.resolve_incident(incident.id, checked_at).await?;
-                    self.store
+                    let event = self
+                        .store
                         .insert_event(
                             incident.id,
                             &IncidentEvent {
@@ -155,10 +186,21 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
                         duracion = %monitex_core::format_duration_ms(*failed_for_ms),
                         "incidente resuelto"
                     );
+                    let project_name = self.project_name(monitor).await;
+                    let message = render_incident_resolved(
+                        &monitor.name,
+                        &project_name,
+                        &monitor.target,
+                        incident.cause,
+                        *failed_for_ms,
+                    );
+                    self.enqueue_for_event(monitor, &message, event).await?;
                 }
             }
             Transition::NoChange => {}
         }
+
+        self.maybe_remind(monitor, checked_at).await?;
 
         Ok(CheckReport {
             monitor_id: monitor.id,
@@ -169,6 +211,86 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
             error: result.error_kind,
             transition,
         })
+    }
+
+    /// Nombre del proyecto para los mensajes ("—" si no se puede leer).
+    async fn project_name(&self, monitor: &Monitor) -> String {
+        match self.store.project(monitor.project_id).await {
+            Ok(project) => project.name,
+            Err(error) => {
+                tracing::debug!(%error, monitor = %monitor.id, "no se pudo leer el proyecto");
+                "—".to_owned()
+            }
+        }
+    }
+
+    /// Encola el mensaje para todos los canales asociados al monitor.
+    async fn enqueue_for_event(
+        &self,
+        monitor: &Monitor,
+        message: &RenderedMessage,
+        event: EventId,
+    ) -> Result<(), EngineError> {
+        let channels = self.store.channels_for_monitor(monitor.id).await?;
+        if channels.is_empty() {
+            tracing::debug!(monitor = %monitor.name, "sin canales: no se encola notificación");
+            return Ok(());
+        }
+        let channel_count = channels.len();
+        let payload = serde_json::to_string(message)
+            .map_err(|error| EngineError::Payload(error.to_string()))?;
+        let now = self.clock.now();
+        for channel in channels {
+            self.store
+                .enqueue_notification(monitor.account_id, event, channel, &payload, now)
+                .await?;
+        }
+        tracing::debug!(
+            monitor = %monitor.name,
+            canales = channel_count,
+            "notificación encolada"
+        );
+        Ok(())
+    }
+
+    /// Encola un recordatorio si el incidente lleva abierto el tiempo mínimo.
+    async fn maybe_remind(&self, monitor: &Monitor, now: Timestamp) -> Result<(), EngineError> {
+        let Some(incident) = self.store.find_open_incident(monitor.id).await? else {
+            return Ok(());
+        };
+        let channels = self.store.channels_for_monitor(monitor.id).await?;
+        if channels.is_empty() {
+            return Ok(());
+        }
+        let last = self
+            .store
+            .last_event_at(incident.id, IncidentEventKind::Reminded)
+            .await?
+            .unwrap_or(incident.started_at);
+        let interval_ms = i64::from(self.reminder_minutes) * 60_000;
+        if now - last < interval_ms {
+            return Ok(());
+        }
+        let project_name = self.project_name(monitor).await;
+        let failed_for_ms = (now - incident.started_at).max(0);
+        let message = render_reminder(&monitor.name, &project_name, &monitor.target, failed_for_ms);
+        let event = self
+            .store
+            .insert_event(
+                incident.id,
+                &IncidentEvent {
+                    kind: IncidentEventKind::Reminded,
+                    message: None,
+                    created_at: now,
+                },
+            )
+            .await?;
+        tracing::info!(
+            monitor = %monitor.name,
+            incident = %incident.id,
+            "recordatorio de caída encolado"
+        );
+        self.enqueue_for_event(monitor, &message, event).await
     }
 
     /// Un pase de chequeos secuencial sobre todos los monitores ejecutables.
@@ -285,10 +407,12 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicI64, Ordering};
 
+    use monitex_core::channel::{ChannelConfig, NewChannel};
     use monitex_core::check::ProbeOutcome;
     use monitex_core::ids::AccountId;
     use monitex_core::incident::Transition;
     use monitex_core::monitor::{HttpMethod, NewMonitor};
+    use monitex_core::notification::RenderedMessage;
     use monitex_core::plan::Plan;
     use monitex_core::project::NewProject;
     use monitex_core::time::Timestamp;
@@ -348,6 +472,22 @@ mod tests {
         FakeClock,
         Engine<SqliteStore, ScriptedProbe, FakeClock>,
     ) {
+        fixture_with(vec![
+            ProbeOutcome::failure(ErrorKind::Timeout, 500, None),
+            ProbeOutcome::failure(ErrorKind::Connect, 400, None),
+            ProbeOutcome::success(120, Some(200)),
+        ])
+        .await
+    }
+
+    async fn fixture_with(
+        outcomes: Vec<ProbeOutcome>,
+    ) -> (
+        SqliteStore,
+        Monitor,
+        FakeClock,
+        Engine<SqliteStore, ScriptedProbe, FakeClock>,
+    ) {
         let store = SqliteStore::open_in_memory().await.expect("store");
         store.migrate().await.expect("migrate");
         let account = store.bootstrap().await.expect("account");
@@ -379,11 +519,7 @@ mod tests {
             })
             .await
             .expect("monitor");
-        let probe = ScriptedProbe::with(vec![
-            ProbeOutcome::failure(ErrorKind::Timeout, 500, None),
-            ProbeOutcome::failure(ErrorKind::Connect, 400, None),
-            ProbeOutcome::success(120, Some(200)),
-        ]);
+        let probe = ScriptedProbe::with(outcomes);
         let clock = FakeClock::new(1_000);
         let engine = Engine::new(store.clone(), probe, clock.clone());
         (store, monitor, clock, engine)
@@ -500,5 +636,97 @@ mod tests {
         };
         assert_eq!(plan.code, "free");
         let _ = AccountId::new(1);
+    }
+
+    #[tokio::test]
+    async fn transiciones_encolan_notificaciones() {
+        let (store, monitor, _clock, engine) = fixture().await;
+        let account = store.bootstrap().await.expect("account");
+        let channel = store
+            .create_channel(
+                &NewChannel {
+                    account_id: account.id,
+                    name: "Telegram".into(),
+                    config: ChannelConfig::Telegram {
+                        chat_id: "42".into(),
+                        silent: false,
+                    },
+                },
+                Some(&[1_u8, 2, 3]),
+            )
+            .await
+            .expect("canal");
+        store.link_channel(monitor.id, channel.id).await.unwrap();
+
+        // Primer fallo: aún no hay incidente ni aviso.
+        engine.check_monitor(&monitor).await.unwrap();
+        assert!(store.due_notifications(1_000, 10).await.unwrap().is_empty());
+
+        // Segundo fallo: abre incidente y encola la alerta.
+        engine.check_monitor(&monitor).await.unwrap();
+        let due = store.due_notifications(1_000, 10).await.unwrap();
+        assert_eq!(due.len(), 1);
+        let message: RenderedMessage = serde_json::from_str(&due[0].payload_json).unwrap();
+        assert!(message.title.contains("Caída"), "{:?}", message.title);
+
+        // Éxito: resuelve y encola la recuperación.
+        engine.check_monitor(&monitor).await.unwrap();
+        let due = store.due_notifications(1_000, 10).await.unwrap();
+        assert_eq!(due.len(), 2);
+        let titles: Vec<String> = due
+            .iter()
+            .map(|item| {
+                serde_json::from_str::<RenderedMessage>(&item.payload_json)
+                    .unwrap()
+                    .title
+            })
+            .collect();
+        assert!(titles.iter().any(|title| title.contains("Recuperado")));
+    }
+
+    #[tokio::test]
+    async fn recordatorio_mientras_sigue_caido() {
+        let (store, monitor, clock, engine) = fixture_with(vec![
+            ProbeOutcome::failure(ErrorKind::Timeout, 500, None),
+            ProbeOutcome::failure(ErrorKind::Connect, 400, None),
+            ProbeOutcome::failure(ErrorKind::Timeout, 500, None),
+            ProbeOutcome::failure(ErrorKind::Timeout, 500, None),
+        ])
+        .await;
+        let engine = engine.with_reminder_minutes(1);
+        let account = store.bootstrap().await.expect("account");
+        let channel = store
+            .create_channel(
+                &NewChannel {
+                    account_id: account.id,
+                    name: "Telegram".into(),
+                    config: ChannelConfig::Telegram {
+                        chat_id: "42".into(),
+                        silent: false,
+                    },
+                },
+                Some(&[1_u8, 2, 3]),
+            )
+            .await
+            .expect("canal");
+        store.link_channel(monitor.id, channel.id).await.unwrap();
+
+        engine.check_monitor(&monitor).await.unwrap();
+        engine.check_monitor(&monitor).await.unwrap();
+        assert_eq!(store.due_notifications(1_000, 10).await.unwrap().len(), 1);
+
+        clock.advance(61_000);
+        engine.check_monitor(&monitor).await.unwrap();
+        let due = store.due_notifications(62_000, 10).await.unwrap();
+        assert_eq!(due.len(), 2);
+        let titles: Vec<String> = due
+            .iter()
+            .map(|item| {
+                serde_json::from_str::<RenderedMessage>(&item.payload_json)
+                    .unwrap()
+                    .title
+            })
+            .collect();
+        assert!(titles.iter().any(|title| title.contains("Sigue caído")));
     }
 }

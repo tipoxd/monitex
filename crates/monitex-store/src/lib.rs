@@ -12,10 +12,12 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use monitex_core::account::Account;
+use monitex_core::channel::{Channel, ChannelConfig, NewChannel};
 use monitex_core::check::{CheckResult, CheckSnapshot, ErrorKind};
-use monitex_core::ids::{AccountId, IncidentId, MonitorId, ProjectId};
-use monitex_core::incident::{Incident, IncidentEvent};
+use monitex_core::ids::{AccountId, ChannelId, EventId, IncidentId, MonitorId, ProjectId};
+use monitex_core::incident::{Incident, IncidentEvent, IncidentEventKind};
 use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
+use monitex_core::outbox::{OutboxEntry, OutboxItem, OutboxStatus};
 use monitex_core::plan::Plan;
 use monitex_core::project::{NewProject, Project};
 use monitex_core::repo::{MonitorFilter, StorageError, Store};
@@ -429,8 +431,8 @@ impl Store for SqliteStore {
         &self,
         incident: IncidentId,
         event: &IncidentEvent,
-    ) -> Result<(), StorageError> {
-        sqlx::query(
+    ) -> Result<EventId, StorageError> {
+        let result = sqlx::query(
             "INSERT INTO incident_events (incident_id, kind, message, created_at)
              VALUES (?, ?, ?, ?)",
         )
@@ -441,7 +443,285 @@ impl Store for SqliteStore {
         .execute(&self.pool)
         .await
         .map_err(db_error)?;
+        Ok(EventId::new(result.last_insert_rowid()))
+    }
+
+    async fn project(&self, id: ProjectId) -> Result<Project, StorageError> {
+        let row = sqlx::query_as::<_, ProjectRow>(
+            "SELECT id, account_id, name, slug, color, created_at FROM projects WHERE id = ?",
+        )
+        .bind(id.as_i64())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?
+        .ok_or(StorageError::NotFound)?;
+        project_from_row(row)
+    }
+
+    async fn last_event_at(
+        &self,
+        incident: IncidentId,
+        kind: IncidentEventKind,
+    ) -> Result<Option<Timestamp>, StorageError> {
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT MAX(created_at) FROM incident_events WHERE incident_id = ? AND kind = ?",
+        )
+        .bind(incident.as_i64())
+        .bind(kind.as_str())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_error)
+    }
+
+    async fn create_channel(
+        &self,
+        new: &NewChannel,
+        secret_enc: Option<&[u8]>,
+    ) -> Result<Channel, StorageError> {
+        if let Err(error) = new.validate() {
+            return Err(StorageError::InvalidData(error.to_string()));
+        }
+        let now = unix_ms();
+        let config_json = serde_json::to_string(&new.config)
+            .map_err(|error| StorageError::InvalidData(error.to_string()))?;
+        let result = sqlx::query(
+            "INSERT INTO channels (account_id, name, kind, config_json, secret_enc, enabled, created_at)
+             VALUES (?, ?, ?, ?, ?, 1, ?)",
+        )
+        .bind(new.account_id.as_i64())
+        .bind(&new.name)
+        .bind(new.config.kind().as_str())
+        .bind(&config_json)
+        .bind(secret_enc)
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(Channel {
+            id: ChannelId::new(result.last_insert_rowid()),
+            account_id: new.account_id,
+            name: new.name.clone(),
+            config: new.config.clone(),
+            has_secret: secret_enc.is_some(),
+            enabled: true,
+            created_at: now,
+        })
+    }
+
+    async fn list_channels(&self, account: AccountId) -> Result<Vec<Channel>, StorageError> {
+        let rows = sqlx::query_as::<_, ChannelRow>(
+            "SELECT id, account_id, name, kind, config_json,
+                    secret_enc IS NOT NULL AS has_secret, enabled, created_at
+             FROM channels WHERE account_id = ? ORDER BY id",
+        )
+        .bind(account.as_i64())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        rows.into_iter().map(channel_from_row).collect()
+    }
+
+    async fn channel(&self, id: ChannelId) -> Result<Channel, StorageError> {
+        let row = sqlx::query_as::<_, ChannelRow>(
+            "SELECT id, account_id, name, kind, config_json,
+                    secret_enc IS NOT NULL AS has_secret, enabled, created_at
+             FROM channels WHERE id = ?",
+        )
+        .bind(id.as_i64())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?
+        .ok_or(StorageError::NotFound)?;
+        channel_from_row(row)
+    }
+
+    async fn channel_secret(&self, id: ChannelId) -> Result<Option<Vec<u8>>, StorageError> {
+        let row = sqlx::query_scalar::<_, Option<Vec<u8>>>(
+            "SELECT secret_enc FROM channels WHERE id = ?",
+        )
+        .bind(id.as_i64())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?;
+        row.ok_or(StorageError::NotFound)
+    }
+
+    async fn set_channel_enabled(&self, id: ChannelId, enabled: bool) -> Result<(), StorageError> {
+        let result = sqlx::query("UPDATE channels SET enabled = ? WHERE id = ?")
+            .bind(if enabled { 1_i64 } else { 0_i64 })
+            .bind(id.as_i64())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
         Ok(())
+    }
+
+    async fn link_channel(
+        &self,
+        monitor: MonitorId,
+        channel: ChannelId,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO monitor_channels (monitor_id, channel_id) VALUES (?, ?)",
+        )
+        .bind(monitor.as_i64())
+        .bind(channel.as_i64())
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn channels_for_monitor(
+        &self,
+        monitor: MonitorId,
+    ) -> Result<Vec<ChannelId>, StorageError> {
+        let ids = sqlx::query_scalar::<_, i64>(
+            "SELECT channel_id FROM monitor_channels WHERE monitor_id = ? ORDER BY channel_id",
+        )
+        .bind(monitor.as_i64())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(ids.into_iter().map(ChannelId::new).collect())
+    }
+
+    async fn enqueue_notification(
+        &self,
+        account: AccountId,
+        incident_event: EventId,
+        channel: ChannelId,
+        payload_json: &str,
+        now: Timestamp,
+    ) -> Result<i64, StorageError> {
+        let result = sqlx::query(
+            "INSERT INTO notification_outbox
+                (account_id, incident_event_id, channel_id, payload_json, attempts,
+                 next_attempt_at, status)
+             VALUES (?, ?, ?, ?, 0, ?, 'pending')",
+        )
+        .bind(account.as_i64())
+        .bind(incident_event.as_i64())
+        .bind(channel.as_i64())
+        .bind(payload_json)
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(result.last_insert_rowid())
+    }
+
+    async fn due_notifications(
+        &self,
+        now: Timestamp,
+        limit: u32,
+    ) -> Result<Vec<OutboxItem>, StorageError> {
+        let rows = sqlx::query_as::<_, OutboxItemRow>(
+            "SELECT id, channel_id, payload_json, attempts FROM notification_outbox
+             WHERE status = 'pending' AND next_attempt_at <= ?
+             ORDER BY next_attempt_at, id LIMIT ?",
+        )
+        .bind(now)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| OutboxItem {
+                id: row.id,
+                channel_id: ChannelId::new(row.channel_id),
+                payload_json: row.payload_json,
+                attempts: row.attempts,
+            })
+            .collect())
+    }
+
+    async fn mark_notification_sent(
+        &self,
+        id: i64,
+        sent_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "UPDATE notification_outbox SET status = 'sent', sent_at = ?, last_error = NULL
+             WHERE id = ?",
+        )
+        .bind(sent_at)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn mark_notification_failed(
+        &self,
+        id: i64,
+        attempts: i64,
+        next_attempt_at: Timestamp,
+        error: &str,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "UPDATE notification_outbox SET attempts = ?, next_attempt_at = ?, last_error = ?
+             WHERE id = ?",
+        )
+        .bind(attempts)
+        .bind(next_attempt_at)
+        .bind(error)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn mark_notification_dead(&self, id: i64, error: &str) -> Result<(), StorageError> {
+        sqlx::query(
+            "UPDATE notification_outbox SET status = 'failed', last_error = ? WHERE id = ?",
+        )
+        .bind(error)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn outbox_entries(
+        &self,
+        account: AccountId,
+        limit: u32,
+    ) -> Result<Vec<OutboxEntry>, StorageError> {
+        let rows = sqlx::query_as::<_, OutboxEntryRow>(
+            "SELECT o.id, o.channel_id, c.name AS channel_name, o.status, o.attempts,
+                    o.next_attempt_at, o.last_error
+             FROM notification_outbox o
+             JOIN channels c ON c.id = o.channel_id
+             WHERE o.account_id = ?
+             ORDER BY o.id DESC LIMIT ?",
+        )
+        .bind(account.as_i64())
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(OutboxEntry {
+                    id: row.id,
+                    channel_id: ChannelId::new(row.channel_id),
+                    channel_name: row.channel_name,
+                    status: OutboxStatus::from_str_lossy(&row.status)
+                        .ok_or_else(|| invalid(format!("estado desconocido '{}'", row.status)))?,
+                    attempts: row.attempts,
+                    next_attempt_at: row.next_attempt_at,
+                    last_error: row.last_error,
+                })
+            })
+            .collect()
     }
 }
 
@@ -644,6 +924,52 @@ fn incident_from_row(row: IncidentRow) -> Result<Incident, StorageError> {
     })
 }
 
+#[derive(Debug, FromRow)]
+struct ChannelRow {
+    id: i64,
+    account_id: i64,
+    name: String,
+    #[allow(dead_code)]
+    kind: String,
+    config_json: String,
+    has_secret: i64,
+    enabled: i64,
+    created_at: i64,
+}
+
+fn channel_from_row(row: ChannelRow) -> Result<Channel, StorageError> {
+    let config: ChannelConfig = serde_json::from_str(&row.config_json)
+        .map_err(|error| invalid(format!("config_json: {error}")))?;
+    Ok(Channel {
+        id: ChannelId::new(row.id),
+        account_id: AccountId::new(row.account_id),
+        name: row.name,
+        config,
+        has_secret: row.has_secret != 0,
+        enabled: row.enabled != 0,
+        created_at: row.created_at,
+    })
+}
+
+#[derive(Debug, FromRow)]
+struct OutboxItemRow {
+    id: i64,
+    channel_id: i64,
+    payload_json: String,
+    attempts: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct OutboxEntryRow {
+    id: i64,
+    channel_id: i64,
+    channel_name: String,
+    status: String,
+    attempts: i64,
+    next_attempt_at: i64,
+    last_error: Option<String>,
+}
+
 fn u8_field(value: i64, field: &str) -> Result<u8, StorageError> {
     u8::try_from(value).map_err(|_| invalid(format!("{field} fuera de rango: {value}")))
 }
@@ -663,6 +989,7 @@ fn u64_field(value: i64, field: &str) -> Result<u64, StorageError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monitex_core::channel::{ChannelConfig, NewChannel};
     use monitex_core::check::ProbeOutcome;
     use monitex_core::incident::IncidentEventKind;
     use monitex_core::project::slugify;
@@ -897,5 +1224,113 @@ mod tests {
         assert_eq!(recent.len(), 2);
         assert!(!recent[0].ok, "el más reciente primero");
         assert!(recent[1].ok);
+    }
+
+    #[tokio::test]
+    async fn canales_y_outbox() {
+        let store = store().await;
+        let account = store.bootstrap().await.expect("account");
+        let project = project(&store, account.id).await;
+        let monitor = store
+            .create_monitor(&new_monitor(account.id, project.id, "https://x.dev"))
+            .await
+            .unwrap();
+
+        let channel = store
+            .create_channel(
+                &NewChannel {
+                    account_id: account.id,
+                    name: "Telegram alertas".into(),
+                    config: ChannelConfig::Telegram {
+                        chat_id: "123".into(),
+                        silent: false,
+                    },
+                },
+                Some(&[9_u8, 8, 7]),
+            )
+            .await
+            .expect("canal");
+        assert!(channel.has_secret);
+        assert_eq!(
+            store.channel_secret(channel.id).await.unwrap(),
+            Some(vec![9_u8, 8, 7])
+        );
+        assert_eq!(store.list_channels(account.id).await.unwrap().len(), 1);
+
+        store.link_channel(monitor.id, channel.id).await.unwrap();
+        assert_eq!(
+            store.channels_for_monitor(monitor.id).await.unwrap(),
+            vec![channel.id]
+        );
+
+        let incident = store
+            .insert_incident(monitor.id, None, 1_000)
+            .await
+            .unwrap();
+        let event_id = store
+            .insert_event(
+                incident.id,
+                &IncidentEvent {
+                    kind: IncidentEventKind::Opened,
+                    message: None,
+                    created_at: 1_000,
+                },
+            )
+            .await
+            .expect("evento");
+        assert_eq!(
+            store
+                .last_event_at(incident.id, IncidentEventKind::Opened)
+                .await
+                .unwrap(),
+            Some(1_000)
+        );
+
+        let payload = serde_json::to_string(&monitex_core::render_test()).unwrap();
+        let outbox_id = store
+            .enqueue_notification(account.id, event_id, channel.id, &payload, 1_000)
+            .await
+            .expect("encolar");
+
+        let due = store.due_notifications(1_000, 10).await.unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, outbox_id);
+
+        store
+            .mark_notification_failed(outbox_id, 1, 31_000, "timeout")
+            .await
+            .unwrap();
+        assert!(store.due_notifications(1_000, 10).await.unwrap().is_empty());
+        assert_eq!(store.due_notifications(31_000, 10).await.unwrap().len(), 1);
+
+        store
+            .mark_notification_sent(outbox_id, 40_000)
+            .await
+            .unwrap();
+        let entries = store.outbox_entries(account.id, 10).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].status, OutboxStatus::Sent);
+        assert_eq!(entries[0].channel_name, "Telegram alertas");
+        assert!(entries[0].last_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn canal_invalido_no_se_crea() {
+        let store = store().await;
+        let account = store.bootstrap().await.expect("account");
+        let result = store
+            .create_channel(
+                &NewChannel {
+                    account_id: account.id,
+                    name: "Telegram".into(),
+                    config: ChannelConfig::Telegram {
+                        chat_id: "  ".into(),
+                        silent: false,
+                    },
+                },
+                None,
+            )
+            .await;
+        assert!(matches!(result, Err(StorageError::InvalidData(_))));
     }
 }

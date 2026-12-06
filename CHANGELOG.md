@@ -5,6 +5,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F2 — alertas reales)
+
+- Canales `telegram` y `email` (SMTP con STARTTLS/implícito/sin TLS), con
+  validación de configuración y secretos cifrados con XChaCha20-Poly1305.
+- `monitex-notify`: cifrado de secretos (clave maestra en env o `secrets.key`
+  0600), adaptadores Telegram (maneja 429 `retry_after`) y SMTP (`lettre`).
+- Outbox persistente con backoff (30 s → 30 min, máx. 10 intentos), descarte
+  de errores permanentes y worker que envía en segundo plano.
+- Recordatorios de caída cada 60 minutos mientras el incidente sigue abierto.
+- Renderizado de mensajes de alerta (caída, recuperación, recordatorio,
+  prueba) en `monitex-core`.
+- CLI: `channels add-telegram/add-email/list/test/link/enable/disable`,
+  `outbox drain/list`; `check` y `run` procesan la cola.
+- 74 tests en total; e2e verificado con un mock de la Bot API de Telegram.
+
 ### Añadido (F1 — motor de chequeos)
 
 - `monitex-core`: dominio completo (IDs tipados, monitores, planes, incidentes,

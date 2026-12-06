@@ -17,6 +17,7 @@ resolver = "3"
 members = [
     "crates/monitex-core",
     "crates/monitex-engine",
+    "crates/monitex-notify",
     "crates/monitex-store",
     "apps/monitex-desktop",
     "apps/monitex-server",
@@ -44,9 +45,13 @@ time = { version = "0.3", features = ["formatting"] }
 
 # Servidor / motor
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "signal"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+rand = "0.8"
+lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport"] }
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
