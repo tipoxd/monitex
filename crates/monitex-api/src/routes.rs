@@ -57,6 +57,14 @@ pub async fn health() -> Json<HealthResponse> {
     })
 }
 
+/// Parámetros de `DELETE /projects/{id}`.
+#[derive(Debug, serde::Deserialize)]
+pub struct DeleteProjectQuery {
+    /// Borrar también los monitores del proyecto.
+    #[serde(default)]
+    pub with_monitors: bool,
+}
+
 /// `POST /api/v1/auth/login`.
 ///
 /// # Errores
@@ -220,14 +228,17 @@ pub async fn create_project(
 
 /// `DELETE /api/v1/projects/{id}`.
 ///
-/// Solo se borra si no le quedan monitores (hay que moverlos antes).
+/// Sin `?with_monitors=true` exige que el proyecto esté vacío. Con el parámetro
+/// borra también sus monitores (cascada de la BD).
 ///
 /// # Errores
-/// 404 si el proyecto no es de la cuenta; 409 si aún tiene monitores.
+/// 404 si el proyecto no es de la cuenta; 409 si tiene monitores y no se pidió
+/// `with_monitors`.
 pub async fn delete_project(
     State(state): State<AppState>,
     Extension(ctx): Extension<AuthCtx>,
     Path(id): Path<i64>,
+    Query(query): Query<DeleteProjectQuery>,
 ) -> Result<StatusCode, ApiError> {
     let project = owned_project(&state, &ctx.account, id).await?;
     let monitors = state
@@ -238,11 +249,14 @@ pub async fn delete_project(
             enabled_only: false,
         })
         .await?;
-    if !monitors.is_empty() {
+    if !monitors.is_empty() && !query.with_monitors {
         return Err(ApiError::Conflict(
-            "el proyecto tiene monitores; muévelos antes de borrarlo".to_owned(),
+            "el proyecto tiene monitores; usa ?with_monitors=true para borrarlos también"
+                .to_owned(),
         ));
     }
+    // La FK `projects` → `monitors` es ON DELETE CASCADE: al borrar el proyecto se
+    // van sus monitores y los datos asociados (chequeos, incidentes, outbox…).
     state.store.delete_project(project.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
