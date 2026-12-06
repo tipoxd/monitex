@@ -5,6 +5,20 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (responsive para móvil)
+
+- Login: ancho y padding adaptativos, selector de modo (Self-hosted / Monitex
+  Cloud; Cloud avisa de que llegará en F8) y en Android el servidor ya no
+  asume `127.0.0.1` (campo vacío y validación de URL http/https).
+- Dashboard en pantallas estrechas: cabecera en dos filas, botones solo-icono
+  (con tooltip), tarjetas de monitor compactas (sin columna de latencia) y
+  lista más alta.
+- Detalle y canales: botones solo-icono y padding reducido; filas de canal
+  compactas.
+- Formularios con ancho adaptativo; en el de monitor los campos numéricos se
+  apilan en vertical en pantallas estrechas.
+- Capturas de móvil (`docs/assets/mobile-*.png`).
+
 ### Añadido (F6 — APK Android)
 
 - `apps/monitex-mobile`: entrada Android (`android_main` + `cpui::run`),

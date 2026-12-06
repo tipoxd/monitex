@@ -1,6 +1,6 @@
 //! Capturas deterministas de la UI sin abrir ventana (render offscreen de CPUI).
 //!
-//! Uso: `MONITEX_SHOT=/tmp/ui.png MONITEX_DEV_SCREEN=detail cargo run -p monitex-ui --example screenshot`
+//! Uso: `MONITEX_SHOT=/tmp/ui.png MONITEX_DEV_SCREEN=detail MONITEX_SHOT_SIZE=420x900 cargo run -p monitex-ui --example screenshot`
 //!
 //! Necesita un servidor con sesión válida en `~/.config/monitex/session.json`
 //! (salvo para la pantalla de login).
@@ -12,8 +12,15 @@ use monitex_ui::MonitexApp;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::var("MONITEX_SHOT").unwrap_or_else(|_| "/tmp/monitex-ui.png".to_owned());
+    let (width, height) = std::env::var("MONITEX_SHOT_SIZE")
+        .ok()
+        .and_then(|size| {
+            let (width, height) = size.split_once('x')?;
+            Some((width.parse::<f32>().ok()?, height.parse::<f32>().ok()?))
+        })
+        .unwrap_or((1100.0, 760.0));
     let mut app = MonitexApp::new();
-    let mut target = Offscreen::new(1100.0, 760.0, 1.0)?;
+    let mut target = Offscreen::new(width, height, 1.0)?;
     let mut context = Context::new(Theme::dark());
 
     let deadline = Instant::now() + Duration::from_secs(6);

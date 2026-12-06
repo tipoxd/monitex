@@ -113,6 +113,7 @@ pub(crate) enum Action {
 /// Estado del formulario de login.
 #[derive(Debug)]
 pub(crate) struct LoginState {
+    pub mode: ServerMode,
     pub server: String,
     pub email: String,
     pub password: String,
@@ -120,10 +121,26 @@ pub(crate) struct LoginState {
     pub error: Option<String>,
 }
 
+/// Modo de conexión elegido en el login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServerMode {
+    /// Servidor propio (self-hosted): se escribe la URL.
+    #[default]
+    SelfHosted,
+    /// Monitex Cloud (pendiente, F8).
+    Cloud,
+}
+
 impl Default for LoginState {
     fn default() -> Self {
         Self {
-            server: "http://127.0.0.1:8787".to_owned(),
+            mode: ServerMode::SelfHosted,
+            // En Android no se asume localhost: el usuario escribe la URL del servidor.
+            server: if cfg!(target_os = "android") {
+                String::new()
+            } else {
+                "http://127.0.0.1:8787".to_owned()
+            },
             email: String::new(),
             password: String::new(),
             loading: false,
@@ -580,11 +597,23 @@ impl MonitexApp {
     pub(crate) fn handle_action(&mut self, action: Action) {
         match action {
             Action::SubmitLogin => {
-                let server = self.login.server.trim().to_owned();
+                if self.login.mode == ServerMode::Cloud {
+                    self.login.error = Some(
+                        "Monitex Cloud estará disponible en F8: elige self-hosted por ahora"
+                            .to_owned(),
+                    );
+                    return;
+                }
+                let server = self.login.server.trim().trim_end_matches('/').to_owned();
                 let email = self.login.email.trim().to_owned();
                 let password = self.login.password.clone();
                 if server.is_empty() || email.is_empty() || password.is_empty() {
                     self.login.error = Some("completa servidor, email y contraseña".to_owned());
+                    return;
+                }
+                if !(server.starts_with("http://") || server.starts_with("https://")) {
+                    self.login.error =
+                        Some("la URL debe empezar por http:// o https://".to_owned());
                     return;
                 }
                 self.login.loading = true;

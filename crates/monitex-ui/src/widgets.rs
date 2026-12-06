@@ -50,6 +50,7 @@ pub fn monitor_card(
     monitor: &MonitorDto,
     project_name: &str,
     selected: bool,
+    compact: bool,
 ) -> MonitorCard {
     let theme = ui.theme();
     let icon = monitor_kind_icon(monitor);
@@ -75,7 +76,7 @@ pub fn monitor_card(
                 .text_sm()
                 .muted();
             });
-            if let Some(last) = &monitor.last_check {
+            if !compact && let Some(last) = &monitor.last_check {
                 ui.column().gap(2).children(|ui| {
                     let status = last
                         .status_code
@@ -87,12 +88,12 @@ pub fn monitor_card(
                 });
             }
             badge_monitor(ui, monitor);
-            if ui
-                .button("Detalle")
-                .small()
-                .icon(IconName::ArrowRight)
-                .clicked()
-            {
+            let detail = if compact {
+                ui.button("Detalle").small().icon_only().tooltip("Detalle")
+            } else {
+                ui.button("Detalle").small()
+            };
+            if detail.icon(IconName::ArrowRight).clicked() {
                 open = true;
             }
             open
@@ -239,6 +240,7 @@ pub fn channel_row(
     ui: &mut Ui<'_>,
     channel: &ChannelDto,
     pending_delete: bool,
+    compact: bool,
 ) -> Option<ChannelRowAction> {
     let theme = ui.theme();
     let mut action = None;
@@ -280,7 +282,15 @@ pub fn channel_row(
             } else {
                 ui.badge("pausado").warning();
             }
-            if ui.button("Probar").small().icon(IconName::Send).clicked() {
+            let test = if compact {
+                ui.button("Probar")
+                    .small()
+                    .icon_only()
+                    .tooltip("Probar canal")
+            } else {
+                ui.button("Probar").small()
+            };
+            if test.icon(IconName::Send).clicked() {
                 action = Some(ChannelRowAction::Test);
             }
             let (toggle_label, toggle_icon) = if channel.enabled {
@@ -288,26 +298,34 @@ pub fn channel_row(
             } else {
                 ("Activar", IconName::Play)
             };
-            if ui
-                .button(toggle_label)
-                .small()
-                .ghost()
-                .icon(toggle_icon)
-                .clicked()
-            {
+            let toggle = if compact {
+                ui.button(toggle_label)
+                    .small()
+                    .ghost()
+                    .icon_only()
+                    .tooltip("Activar o pausar")
+            } else {
+                ui.button(toggle_label).small().ghost()
+            };
+            if toggle.icon(toggle_icon).clicked() {
                 action = Some(ChannelRowAction::Toggle);
             }
-            if ui
-                .button(if pending_delete {
+            let delete = if compact {
+                ui.button("Borrar")
+                    .small()
+                    .danger()
+                    .icon_only()
+                    .tooltip("Borrar canal")
+            } else {
+                ui.button(if pending_delete {
                     "¿Seguro?"
                 } else {
                     "Borrar"
                 })
                 .small()
                 .danger()
-                .icon(IconName::Trash)
-                .clicked()
-            {
+            };
+            if delete.icon(IconName::Trash).clicked() {
                 action = Some(ChannelRowAction::Delete);
             }
         });
