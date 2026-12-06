@@ -5,6 +5,20 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (seguridad de la cuenta: cambio, recuperación y 2FA)
+
+- API: `forgot-password`, `reset-password`, `security`,
+  `change-password/code`, `change-password`, `2fa/setup|enable|disable`.
+- Códigos de email de 6 dígitos: hash SHA-256, 15 min, 5 intentos, un uso,
+  rate limit de 3 envíos/15 min; se envían al email del usuario por el primer
+  canal SMTP activo de la cuenta.
+- 2FA TOTP (RFC 6238): secreto cifrado, ventana ±30 s, activación y baja
+  verificadas; al cambiar contraseña se invalidan todas las sesiones.
+- UI: pantalla **Cuenta** (cambio de contraseña, 2FA, logout) y pantalla de
+  **recuperación** desde el login; estado de 2FA visible.
+- Migración `0003_auth_codes.sql`; tests de API de los flujos 2FA.
+- Pendiente: 2FA también en el login y códigos de recuperación imprimibles.
+
 ### Añadido (favicons de los monitores)
 
 - El motor descarga el favicon tras el primer chequeo HTTP OK (raíz y

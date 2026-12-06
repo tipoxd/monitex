@@ -9,9 +9,10 @@
 use std::time::Duration;
 
 use monitex_core::api_types::{
-    ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest, HealthResponse,
-    HeartbeatDto, IncidentDto, LoginResponse, MeResponse, MonitorDto, OkResponse, PlanInfoDto,
-    ProjectDto, SummaryDto, UpdateMonitorRequest,
+    ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest,
+    CreateProjectRequest, ForgotPasswordResponse, HealthResponse, HeartbeatDto, IncidentDto,
+    LoginResponse, MeResponse, MonitorDto, OkResponse, PlanInfoDto, ProjectDto,
+    SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse, UpdateMonitorRequest,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -155,6 +156,105 @@ impl Client {
             .await
             .map_err(|error| ClientError::Network(error.to_string()))?;
         Ok(Some(bytes.to_vec()))
+    }
+
+    /// `POST /auth/forgot-password`.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si no hay conexión o hay rate limit.
+    pub async fn forgot_password(
+        &self,
+        email: &str,
+    ) -> Result<ForgotPasswordResponse, ClientError> {
+        self.call(
+            Method::POST,
+            "/auth/forgot-password",
+            Some(serde_json::json!({ "email": email })),
+        )
+        .await
+    }
+
+    /// `POST /auth/reset-password`.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError::Api`] si el código no vale.
+    pub async fn reset_password(
+        &self,
+        email: &str,
+        code: &str,
+        new_password: &str,
+    ) -> Result<OkResponse, ClientError> {
+        self.call(
+            Method::POST,
+            "/auth/reset-password",
+            Some(serde_json::json!({
+                "email": email,
+                "code": code,
+                "new_password": new_password
+            })),
+        )
+        .await
+    }
+
+    /// `GET /auth/security`.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si no hay conexión o la sesión no vale.
+    pub async fn security_info(&self) -> Result<SecurityInfoResponse, ClientError> {
+        self.call(Method::GET, "/auth/security", None).await
+    }
+
+    /// `POST /auth/change-password/code`.
+    pub async fn change_password_code(&self, method: &str) -> Result<OkResponse, ClientError> {
+        self.call(
+            Method::POST,
+            "/auth/change-password/code",
+            Some(serde_json::json!({ "method": method })),
+        )
+        .await
+    }
+
+    /// `POST /auth/change-password`.
+    pub async fn change_password(
+        &self,
+        request: &ChangePasswordRequest,
+    ) -> Result<OkResponse, ClientError> {
+        self.call(
+            Method::POST,
+            "/auth/change-password",
+            Some(serde_json::to_value(request).map_err(|e| ClientError::Decode(e.to_string()))?),
+        )
+        .await
+    }
+
+    /// `POST /auth/2fa/setup`.
+    pub async fn two_factor_setup(&self) -> Result<TwoFactorSetupResponse, ClientError> {
+        self.call(Method::POST, "/auth/2fa/setup", Some(serde_json::json!({})))
+            .await
+    }
+
+    /// `POST /auth/2fa/enable`.
+    pub async fn two_factor_enable(&self, code: &str) -> Result<OkResponse, ClientError> {
+        self.call(
+            Method::POST,
+            "/auth/2fa/enable",
+            Some(serde_json::json!({ "code": code })),
+        )
+        .await
+    }
+
+    /// `POST /auth/2fa/disable`.
+    pub async fn two_factor_disable(
+        &self,
+        password: &str,
+        code: &str,
+    ) -> Result<OkResponse, ClientError> {
+        self.call(
+            Method::POST,
+            "/auth/2fa/disable",
+            Some(serde_json::json!({ "password": password, "code": code })),
+        )
+        .await
     }
 
     /// `GET /health`.

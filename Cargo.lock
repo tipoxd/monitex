@@ -1017,6 +1017,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2129,6 +2135,8 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.22.1",
+ "data-encoding",
+ "hmac",
  "http-body-util",
  "monitex-core",
  "monitex-notify",
@@ -2136,6 +2144,7 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "thiserror 2.0.21",
  "tokio",

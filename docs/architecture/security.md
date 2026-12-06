@@ -66,3 +66,28 @@ que se revisan en cada PR.
 ## 7. Reporte de vulnerabilidades
 
 Ver `SECURITY.md` en la raíz. No se abre un issue público con el detalle.
+
+
+## Recuperación de contraseña, cambio y 2FA
+
+Basado en [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html),
+[RFC 6238 (TOTP)](https://www.rfc-editor.org/rfc/rfc6238) y
+[NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html).
+
+- **Códigos por email**: 6 dígitos aleatorios, se guarda solo su hash SHA-256,
+  caducan a los **15 minutos**, máximo **5 intentos**, un solo uso y **3 envíos
+  por 15 minutos** por usuario. Se envían al **email del propio usuario** usando
+  el primer canal de email activo de la cuenta como servidor SMTP (no se
+  reutilizan los destinatarios de alertas).
+- **2FA TOTP**: secreto de 20 bytes (base32) guardado **cifrado** con la clave
+  maestra; códigos de 6 dígitos, periodo 30 s, tolerancia ±1 paso. Activación
+  con confirmación de código; desactivación exige contraseña + código.
+- **Recuperar contraseña**: si el usuario tiene 2FA se pide TOTP (no se manda
+  correo); si no, se envía código al email. Con emails inexistentes la respuesta
+  es genérica para no filtrar cuentas (el `method` sí distingue TOTP cuando la
+  cuenta existe: compromiso UX/seguridad asumido en self-hosted).
+- **Cambiar contraseña** (autenticado) exige contraseña actual + código (a
+  elegir: email o TOTP). Al cambiarla se **borran todas las sesiones** (no se
+  auto-loguea; OWASP) y se invalidan códigos pendientes.
+- **Pendiente**: exigir 2FA también en el login (hoy protege operaciones
+  sensibles) y códigos de recuperación de un solo uso imprimibles.

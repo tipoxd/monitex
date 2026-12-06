@@ -108,6 +108,64 @@ pub enum Command {
         /// Configuración.
         request: CreateMonitorRequest,
     },
+    /// Pedir un código de recuperación de contraseña.
+    ForgotPassword {
+        /// Servidor.
+        server: String,
+        /// Email.
+        email: String,
+    },
+    /// Restablecer la contraseña con el código.
+    ResetPassword {
+        /// Servidor.
+        server: String,
+        /// Email.
+        email: String,
+        /// Código.
+        code: String,
+        /// Contraseña nueva.
+        new_password: String,
+    },
+    /// Cargar el estado de seguridad de la cuenta.
+    LoadSecurity {
+        /// Sesión.
+        session: Session,
+    },
+    /// Pedir código para cambiar la contraseña.
+    RequestChangeCode {
+        /// Sesión.
+        session: Session,
+        /// `email` o `totp`.
+        method: String,
+    },
+    /// Cambiar la contraseña (autenticado).
+    ChangePassword {
+        /// Sesión.
+        session: Session,
+        /// Petición.
+        request: monitex_core::api_types::ChangePasswordRequest,
+    },
+    /// Generar el secreto 2FA.
+    TwoFactorSetup {
+        /// Sesión.
+        session: Session,
+    },
+    /// Activar 2FA con el código.
+    TwoFactorEnable {
+        /// Sesión.
+        session: Session,
+        /// Código TOTP.
+        code: String,
+    },
+    /// Desactivar 2FA.
+    TwoFactorDisable {
+        /// Sesión.
+        session: Session,
+        /// Contraseña.
+        password: String,
+        /// Código TOTP.
+        code: String,
+    },
     /// Cargar el favicon de un monitor.
     LoadMonitorIcon {
         /// Sesión.
@@ -203,6 +261,16 @@ pub enum Event {
         /// Destino.
         go: SavedTarget,
     },
+    /// Respuesta a la recuperación de contraseña.
+    ForgotPassword(monitex_core::api_types::ForgotPasswordResponse),
+    /// Contraseña restablecida (hay que volver a entrar).
+    PasswordReset(String),
+    /// Contraseña cambiada (sesiones invalidadas).
+    PasswordChanged(String),
+    /// Estado de seguridad de la cuenta.
+    SecurityInfo(monitex_core::api_types::SecurityInfoResponse),
+    /// Secreto 2FA generado para activar.
+    TwoFactorSetup(monitex_core::api_types::TwoFactorSetupResponse),
     /// Error general.
     Error(String),
     /// Login fallido (se muestra en la pantalla de login).
@@ -408,6 +476,101 @@ async fn execute(command: Command) -> Vec<Event> {
             match api.create_monitor(&request).await {
                 Ok(_) => refresh_dashboard(&api, "monitor creado").await,
                 Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
+            }
+        }
+        Command::ForgotPassword { server, email } => {
+            let api = Client::new(server);
+            match api.forgot_password(&email).await {
+                Ok(response) => vec![Event::ForgotPassword(response)],
+                Err(error) => vec![Event::Error(format!(
+                    "no se pudo enviar el código: {error}"
+                ))],
+            }
+        }
+        Command::ResetPassword {
+            server,
+            email,
+            code,
+            new_password,
+        } => {
+            let api = Client::new(server);
+            match api.reset_password(&email, &code, &new_password).await {
+                Ok(response) => vec![Event::PasswordReset(response.message)],
+                Err(error) => vec![Event::Error(format!(
+                    "no se pudo cambiar la clave: {error}"
+                ))],
+            }
+        }
+        Command::LoadSecurity { session } => {
+            let api = client(&session);
+            match api.security_info().await {
+                Ok(info) => vec![Event::SecurityInfo(info)],
+                Err(error) => vec![Event::Error(format!(
+                    "no se pudo cargar la seguridad: {error}"
+                ))],
+            }
+        }
+        Command::RequestChangeCode { session, method } => {
+            let api = client(&session);
+            match api.change_password_code(&method).await {
+                Ok(response) => vec![Event::Feedback {
+                    ok: true,
+                    message: response.message,
+                }],
+                Err(error) => vec![Event::Feedback {
+                    ok: false,
+                    message: format!("no se pudo pedir el código: {error}"),
+                }],
+            }
+        }
+        Command::ChangePassword { session, request } => {
+            let api = client(&session);
+            match api.change_password(&request).await {
+                Ok(response) => vec![Event::PasswordChanged(response.message)],
+                Err(error) => vec![Event::Feedback {
+                    ok: false,
+                    message: format!("no se pudo cambiar la clave: {error}"),
+                }],
+            }
+        }
+        Command::TwoFactorSetup { session } => {
+            let api = client(&session);
+            match api.two_factor_setup().await {
+                Ok(setup) => vec![Event::TwoFactorSetup(setup)],
+                Err(error) => vec![Event::Feedback {
+                    ok: false,
+                    message: format!("no se pudo configurar 2FA: {error}"),
+                }],
+            }
+        }
+        Command::TwoFactorEnable { session, code } => {
+            let api = client(&session);
+            match api.two_factor_enable(&code).await {
+                Ok(response) => vec![Event::Feedback {
+                    ok: true,
+                    message: response.message,
+                }],
+                Err(error) => vec![Event::Feedback {
+                    ok: false,
+                    message: format!("código 2FA inválido: {error}"),
+                }],
+            }
+        }
+        Command::TwoFactorDisable {
+            session,
+            password,
+            code,
+        } => {
+            let api = client(&session);
+            match api.two_factor_disable(&password, &code).await {
+                Ok(response) => vec![Event::Feedback {
+                    ok: true,
+                    message: response.message,
+                }],
+                Err(error) => vec![Event::Feedback {
+                    ok: false,
+                    message: format!("no se pudo desactivar 2FA: {error}"),
+                }],
             }
         }
         Command::LoadMonitorIcon {

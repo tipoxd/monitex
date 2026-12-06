@@ -15,6 +15,19 @@ use crate::project::{NewProject, Project};
 use crate::time::Timestamp;
 use crate::user::{SessionContext, User};
 
+/// Código de un solo uso guardado (hash) para recuperar/cambiar contraseña.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAuthCode {
+    /// Identificador.
+    pub id: i64,
+    /// Hash del código.
+    pub code_hash: String,
+    /// Expiración (ms Unix).
+    pub expires_at: i64,
+    /// Intentos fallidos.
+    pub attempts: i64,
+}
+
 /// Error de la capa de almacenamiento.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StorageError {
@@ -266,6 +279,43 @@ pub trait Store: Clone + Send + Sync + 'static {
 
     /// Lista usuarios de una cuenta.
     async fn list_users(&self, account: AccountId) -> Result<Vec<User>, StorageError>;
+
+    /// Guarda el secreto TOTP cifrado y su estado.
+    async fn set_user_totp(
+        &self,
+        user_id: i64,
+        secret_enc: Option<&[u8]>,
+        enabled: bool,
+    ) -> Result<(), StorageError>;
+
+    /// Secreto TOTP cifrado y si está activo.
+    async fn user_totp(&self, user_id: i64) -> Result<Option<(Vec<u8>, bool)>, StorageError>;
+
+    /// Reemplaza el código pendiente de un propósito (`reset`/`change`).
+    async fn replace_auth_code(
+        &self,
+        user_id: i64,
+        purpose: &str,
+        code_hash: &str,
+        expires_at: i64,
+        created_at: i64,
+    ) -> Result<(), StorageError>;
+
+    /// Código pendiente de un propósito.
+    async fn auth_code(
+        &self,
+        user_id: i64,
+        purpose: &str,
+    ) -> Result<Option<StoredAuthCode>, StorageError>;
+
+    /// Suma un intento fallido al código.
+    async fn bump_auth_code_attempts(&self, id: i64) -> Result<(), StorageError>;
+
+    /// Borra los códigos pendientes de un usuario.
+    async fn delete_auth_codes(&self, user_id: i64) -> Result<(), StorageError>;
+
+    /// Borra todas las sesiones de un usuario (al cambiar la contraseña).
+    async fn delete_user_sessions(&self, user_id: i64) -> Result<(), StorageError>;
 
     /// Crea una sesión (token ya hasheado).
     async fn create_session(

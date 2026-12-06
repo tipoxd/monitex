@@ -81,6 +81,32 @@ impl EmailNotifier {
             .map_err(|error| NotifyError::Smtp(error.to_string()))
     }
 
+    /// Envía un correo de texto plano (códigos de seguridad, avisos de cuenta).
+    ///
+    /// # Errores
+    /// Devuelve [`NotifyError::Smtp`] si el remitente/destinatario o el envío fallan.
+    pub async fn send_text(&self, subject: &str, body: &str) -> Result<(), NotifyError> {
+        let from: Mailbox = self
+            .from
+            .parse()
+            .map_err(|error| NotifyError::Smtp(format!("remitente inválido: {error}")))?;
+        let mut builder = Message::builder().from(from).subject(subject);
+        for recipient in &self.to {
+            let mailbox: Mailbox = recipient
+                .parse()
+                .map_err(|error| NotifyError::Smtp(format!("destinatario inválido: {error}")))?;
+            builder = builder.to(mailbox);
+        }
+        let email = builder
+            .body(body.to_owned())
+            .map_err(|error| NotifyError::Smtp(error.to_string()))?;
+        self.transport()?
+            .send(email)
+            .await
+            .map_err(|error| NotifyError::Smtp(error.to_string()))?;
+        Ok(())
+    }
+
     fn transport(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>, NotifyError> {
         let builder = match self.tls {
             TlsMode::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.host)

@@ -67,6 +67,9 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1", "to
 axum = "0.8"
 argon2 = "0.5"
 sha2 = "0.10"
+hmac = "0.12"
+sha1 = "0.10"
+data-encoding = "2"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 anyhow = "1"

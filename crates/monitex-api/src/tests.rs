@@ -10,8 +10,8 @@ use tower::ServiceExt;
 
 use monitex_core::Store as _;
 use monitex_core::api_types::{
-    ApiErrorBody, ChannelDto, LoginResponse, MeResponse, MonitorDto, PlanInfoDto, ProjectDto,
-    SummaryDto,
+    ApiErrorBody, ChannelDto, ForgotPasswordResponse, LoginResponse, MeResponse, MonitorDto,
+    OkResponse, PlanInfoDto, ProjectDto, SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse,
 };
 use monitex_core::ids::{AccountId, ChannelId, MonitorId};
 use monitex_notify::Cipher;
@@ -691,4 +691,150 @@ async fn sirve_icono_del_monitor() {
     use http_body_util::BodyExt as _;
     let body = response.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(body.as_ref(), png);
+}
+
+async fn activar_2fa(app: &Router, token: &str) -> String {
+    let setup: TwoFactorSetupResponse = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/auth/2fa/setup",
+                token,
+                Some("{}".to_owned()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let code = crate::auth::totp_now(&setup.secret).expect("totp");
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/auth/2fa/enable",
+            token,
+            Some(serde_json::json!({ "code": code }).to_string()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    setup.secret
+}
+
+#[tokio::test]
+async fn flujo_2fa_recuperacion_de_contrasena() {
+    let (app, _store, _account, token) = setup().await;
+    let _secret = activar_2fa(&app, &token).await;
+
+    let info: SecurityInfoResponse = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/auth/security", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(info.two_factor_enabled);
+
+    // Recuperación: con 2FA pide TOTP, no email.
+    let forgot: ForgotPasswordResponse = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/auth/forgot-password",
+                &token,
+                Some(serde_json::json!({ "email": EMAIL }).to_string()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(forgot.method, "totp");
+
+    let secret = _secret;
+    let code = crate::auth::totp_now(&secret).expect("totp");
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/auth/reset-password",
+            &token,
+            Some(
+                serde_json::json!({
+                    "email": EMAIL,
+                    "code": code,
+                    "new_password": "nueva-clave-123"
+                })
+                .to_string(),
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let _: OkResponse = json(response).await;
+
+    // La contraseña vieja ya no vale y la nueva sí.
+    let response = app
+        .clone()
+        .oneshot(login_request(EMAIL, PASSWORD))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = app
+        .oneshot(login_request(EMAIL, "nueva-clave-123"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn flujo_2fa_cambio_de_contrasena_invalida_sesiones() {
+    let (app, _store, _account, token) = setup().await;
+    let secret = activar_2fa(&app, &token).await;
+
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/auth/change-password/code",
+            &token,
+            Some(serde_json::json!({ "method": "totp" }).to_string()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let code = crate::auth::totp_now(&secret).expect("totp");
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/auth/change-password",
+            &token,
+            Some(
+                serde_json::json!({
+                    "current_password": PASSWORD,
+                    "method": "totp",
+                    "code": code,
+                    "new_password": "otra-clave-456"
+                })
+                .to_string(),
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // La sesión anterior queda invalidada.
+    let response = app
+        .clone()
+        .oneshot(authed("GET", "/api/v1/auth/me", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = app
+        .oneshot(login_request(EMAIL, "otra-clave-456"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 }
