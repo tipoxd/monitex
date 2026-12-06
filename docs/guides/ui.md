@@ -43,8 +43,9 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
   formularios apilan sus campos numéricos.
 - Cada proyecto es una cabecera plegable (icono, contador) con sus monitores
   dentro; se recuerda el estado mientras la app está abierta.
-- Cada monitor muestra el icono de su tipo (Globe = HTTP, Server = TCP,
-  Zap = heartbeat) junto al semáforo.
+- Cada monitor muestra el **favicon real de su página** (descargado por el
+  servidor la primera vez) junto al semáforo; si aún no hay favicon, el icono
+  de su tipo (Globe = HTTP, Server = TCP, Zap = heartbeat).
 - **Eliminar proyectos**: papelera en la cabecera del proyecto. Si está vacío
   pide confirmación; si tiene monitores muestra un **modal con el resumen**
   ("se eliminarán también N monitores: …") y botones Eliminar/Cancelar. Al

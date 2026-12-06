@@ -127,6 +127,36 @@ impl Client {
         }
     }
 
+    /// `GET /monitors/{id}/icon` (PNG normalizado) o `None` si aún no hay.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si no hay conexión o la sesión no vale.
+    pub async fn monitor_icon(&self, id: i64) -> Result<Option<Vec<u8>>, ClientError> {
+        let mut request = self.http.get(self.url(&format!("/monitors/{id}/icon")));
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| ClientError::Network(error.to_string()))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ClientError::Unauthorized);
+        }
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(api_error(response).await);
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| ClientError::Network(error.to_string()))?;
+        Ok(Some(bytes.to_vec()))
+    }
+
     /// `GET /health`.
     ///
     /// # Errores

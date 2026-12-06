@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (favicons de los monitores)
+
+- El motor descarga el favicon tras el primer chequeo HTTP OK (raíz y
+  `<link rel="icon">`), lo normaliza a PNG 32×32 y lo guarda en la tabla
+  `monitor_icons` (migración 0002); reintenta como mucho 1/h si falla.
+- `GET /api/v1/monitors/{id}/icon` sirve el PNG (404 si no hay).
+- La UI pide los iconos al cargar el dashboard, los cachea y los muestra en la
+  tarjeta y en el detalle, con el icono de tipo como respaldo.
+- Feature `png` de CPUI habilitada; test de API del endpoint de icono.
+
 ### Añadido (eliminar proyectos)
 
 - Botón de papelera en cada cabecera de proyecto del dashboard.

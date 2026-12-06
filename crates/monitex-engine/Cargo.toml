@@ -13,7 +13,9 @@ publish = false
 async-trait.workspace = true
 monitex-core = { path = "../monitex-core" }
 monitex-notify = { path = "../monitex-notify" }
+image.workspace = true
 reqwest.workspace = true
+url.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

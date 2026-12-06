@@ -621,3 +621,74 @@ async fn borra_proyecto_con_monitores_con_with_monitors() {
     .await;
     assert!(monitors.is_empty());
 }
+
+#[tokio::test]
+async fn sirve_icono_del_monitor() {
+    let (app, store, _account, token) = setup().await;
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(serde_json::json!({ "name": "Iconos" }).to_string()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "name": "con-icono",
+                        "kind": "http",
+                        "target": "https://ejemplo.com",
+                        "interval_s": 60
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    // Sin icono todavía → 404.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "GET",
+            &format!("/api/v1/monitors/{}/icon", monitor.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let png = [0x89_u8, 0x50, 0x4e, 0x47, 1, 2, 3];
+    store
+        .set_monitor_icon(monitex_core::ids::MonitorId::new(monitor.id), &png, 0)
+        .await
+        .unwrap();
+
+    let response = app
+        .oneshot(authed(
+            "GET",
+            &format!("/api/v1/monitors/{}/icon", monitor.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    use http_body_util::BodyExt as _;
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body.as_ref(), png);
+}

@@ -9,6 +9,7 @@
 //!
 //! Diseño y reglas: `docs/architecture/engine.md`.
 
+pub mod favicon;
 pub mod probe;
 
 use std::cmp::Reverse;
@@ -77,6 +78,8 @@ pub struct Engine<S: Store, P: Probe, C: Clock> {
     probe: P,
     clock: C,
     reminder_minutes: u32,
+    fetch_icons: bool,
+    icon_attempts: Arc<std::sync::Mutex<HashMap<i64, std::time::Instant>>>,
 }
 
 impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
@@ -87,7 +90,15 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
             probe,
             clock,
             reminder_minutes: REMINDER_MINUTES_DEFAULT,
+            fetch_icons: true,
+            icon_attempts: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Activa o desactiva la descarga de favicons (los tests la desactivan).
+    pub fn with_icons(mut self, enabled: bool) -> Self {
+        self.fetch_icons = enabled;
+        self
     }
 
     /// Cambia los minutos entre recordatorios de una caída abierta.
@@ -201,6 +212,9 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
         }
 
         self.maybe_remind(monitor, checked_at).await?;
+        if result.ok {
+            self.maybe_fetch_icon(monitor).await;
+        }
 
         Ok(CheckReport {
             monitor_id: monitor.id,
@@ -211,6 +225,56 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
             error: result.error_kind,
             transition,
         })
+    }
+
+    /// Descarga el favicon una vez si el monitor aún no tiene icono.
+    ///
+    /// Reintenta como mucho una vez por hora y monitor.
+    async fn maybe_fetch_icon(&self, monitor: &Monitor) {
+        if !self.fetch_icons {
+            return;
+        }
+        let due = {
+            let mut attempts = self
+                .icon_attempts
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let now = std::time::Instant::now();
+            match attempts.get(&monitor.id.as_i64()) {
+                Some(last) if now.duration_since(*last) < Duration::from_secs(3600) => false,
+                _ => {
+                    attempts.insert(monitor.id.as_i64(), now);
+                    true
+                }
+            }
+        };
+        if !due {
+            return;
+        }
+        match self.store.monitor_icon(monitor.id).await {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(monitor = %monitor.name, %error, "no se pudo leer el icono");
+                return;
+            }
+        }
+        let Some(png) = favicon::fetch(monitor).await else {
+            return;
+        };
+        let fetched_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        if let Err(error) = self
+            .store
+            .set_monitor_icon(monitor.id, &png, fetched_at)
+            .await
+        {
+            tracing::warn!(monitor = %monitor.name, %error, "no se pudo guardar el icono");
+        } else {
+            tracing::info!(monitor = %monitor.name, "icono guardado");
+        }
     }
 
     /// Nombre del proyecto para los mensajes ("—" si no se puede leer).
@@ -521,7 +585,7 @@ mod tests {
             .expect("monitor");
         let probe = ScriptedProbe::with(outcomes);
         let clock = FakeClock::new(1_000);
-        let engine = Engine::new(store.clone(), probe, clock.clone());
+        let engine = Engine::new(store.clone(), probe, clock.clone()).with_icons(false);
         (store, monitor, clock, engine)
     }
 

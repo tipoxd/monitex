@@ -68,6 +68,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/monitors/{id}",
             patch(routes::update_monitor).delete(routes::delete_monitor),
         )
+        .route("/api/v1/monitors/{id}/icon", get(routes::monitor_icon))
         .route("/api/v1/monitors/{id}/checks", get(routes::monitor_checks))
         .route(
             "/api/v1/monitors/{id}/incidents",

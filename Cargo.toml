@@ -44,7 +44,7 @@ cpui = { path = "vendor/cpui" }
 [workspace.dependencies]
 # UI nativa multiplataforma, renderizada en CPU. Pin exacto: CPUI está en 0.1.x
 # y su API todavía cambia entre versiones menores (ver docs/adr/0002).
-cpui = "=0.1.3"
+cpui = { version = "=0.1.3", features = ["png"] }
 
 # Núcleo
 async-trait = "0.1"
@@ -55,6 +55,8 @@ time = { version = "0.3", features = ["formatting"] }
 
 # Servidor / motor
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "signal"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
+url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }

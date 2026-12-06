@@ -108,6 +108,13 @@ pub enum Command {
         /// Configuración.
         request: CreateMonitorRequest,
     },
+    /// Cargar el favicon de un monitor.
+    LoadMonitorIcon {
+        /// Sesión.
+        session: Session,
+        /// Monitor.
+        monitor_id: i64,
+    },
     /// Cargar canales.
     LoadChannels {
         /// Sesión.
@@ -173,6 +180,13 @@ pub enum Event {
     },
     /// Monitor actualizado (pausa rápida).
     MonitorUpdated(MonitorDto),
+    /// Favicon de un monitor (PNG normalizado o `None` si no hay).
+    MonitorIcon {
+        /// Monitor.
+        monitor_id: i64,
+        /// PNG.
+        png: Option<Vec<u8>>,
+    },
     /// Canales cargados.
     Channels(Vec<ChannelDto>),
     /// Mensaje de resultado para mostrar.
@@ -394,6 +408,19 @@ async fn execute(command: Command) -> Vec<Event> {
             match api.create_monitor(&request).await {
                 Ok(_) => refresh_dashboard(&api, "monitor creado").await,
                 Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
+            }
+        }
+        Command::LoadMonitorIcon {
+            session,
+            monitor_id,
+        } => {
+            let api = client(&session);
+            match api.monitor_icon(monitor_id).await {
+                Ok(png) => vec![Event::MonitorIcon { monitor_id, png }],
+                Err(_) => vec![Event::MonitorIcon {
+                    monitor_id,
+                    png: None,
+                }],
             }
         }
         Command::LoadChannels { session } => match client(&session).channels().await {

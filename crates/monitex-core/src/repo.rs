@@ -172,6 +172,17 @@ pub trait Store: Clone + Send + Sync + 'static {
     /// Borra un canal (y sus asociaciones).
     async fn delete_channel(&self, id: ChannelId) -> Result<(), StorageError>;
 
+    /// Guarda el PNG del icono (favicon) ya normalizado del monitor.
+    async fn set_monitor_icon(
+        &self,
+        id: MonitorId,
+        png: &[u8],
+        fetched_at: i64,
+    ) -> Result<(), StorageError>;
+
+    /// Icono PNG del monitor, si ya se descargó.
+    async fn monitor_icon(&self, id: MonitorId) -> Result<Option<Vec<u8>>, StorageError>;
+
     /// Reemplaza el secreto cifrado de un canal (rotación).
     async fn set_channel_secret(
         &self,
