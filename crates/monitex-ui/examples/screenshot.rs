@@ -1,0 +1,49 @@
+//! Capturas deterministas de la UI sin abrir ventana (render offscreen de CPUI).
+//!
+//! Uso: `MONITEX_SHOT=/tmp/ui.png MONITEX_DEV_SCREEN=detail cargo run -p monitex-ui --example screenshot`
+//!
+//! Necesita un servidor con sesión válida en `~/.config/monitex/session.json`
+//! (salvo para la pantalla de login).
+
+use std::time::{Duration, Instant};
+
+use cpui::{Context, Offscreen, Theme};
+use monitex_ui::MonitexApp;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::var("MONITEX_SHOT").unwrap_or_else(|_| "/tmp/monitex-ui.png".to_owned());
+    let mut app = MonitexApp::new();
+    let mut target = Offscreen::new(1100.0, 760.0, 1.0)?;
+    let mut context = Context::new(Theme::dark());
+
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let output = context.frame(&mut target, &mut app);
+        let _ = output.repaint;
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    let snapshot = target.snapshot();
+    let mut bytes = Vec::with_capacity((snapshot.width * snapshot.height * 4) as usize);
+    for pixel in &snapshot.pixels {
+        let alpha = (pixel >> 24) as u8;
+        let red = (pixel >> 16) as u8;
+        let green = (pixel >> 8) as u8;
+        let blue = *pixel as u8;
+        bytes.extend_from_slice(&[red, green, blue, alpha]);
+    }
+    let file = std::fs::File::create(&path)?;
+    let mut encoder = png::Encoder::new(file, snapshot.width, snapshot.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&bytes)?;
+    println!(
+        "captura guardada en {path} ({}x{})",
+        snapshot.width, snapshot.height
+    );
+    Ok(())
+}

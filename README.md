@@ -4,11 +4,11 @@
 Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
 cae.
 
-> **Estado: F3 (API `/api/v1` con auth y cuotas).** El nombre y el logo son provisionales y
+> **Estado: F4 (app de escritorio funcionando contra la API).** El nombre y el logo son provisionales y
 > se cambian en `branding.toml` + `assets/branding/` (ver
 > [docs/guides/renombrar.md](docs/guides/renombrar.md)).
 
-![Ventana de F0](docs/assets/f0-ventana.png)
+![Dashboard de Monitex](docs/assets/f4-dashboard.png)
 
 ## Qué hace (y qué hará)
 
@@ -18,6 +18,7 @@ cae.
 | **F1** ✅ | Dominio, SQLite, motor de chequeos HTTP/TCP y CLI del servidor |
 | **F2** ✅ | Alertas Telegram + SMTP, secretos cifrados y outbox con reintentos |
 | **F3** ✅ | API HTTP `/api/v1`, login por token, cuotas por plan |
+| **F4** ✅ | UI de escritorio CPUI: login, dashboard, detalle y canales |
 | **F2** | Alertas Telegram + SMTP con outbox y reintentos |
 | **F3** | API `/api/v1`, autenticación, cuentas y planes |
 | **F4** | UI de escritorio completa (Linux primero) |
@@ -74,7 +75,18 @@ cargo run -p monitex-server -- --db ./monitex.db channels test 1
 ```
 
 Guías: [empezar](docs/guides/getting-started.md) ·
-[CLI del servidor](docs/guides/uso-cli.md) · [API HTTP](docs/guides/api.md).
+[CLI del servidor](docs/guides/uso-cli.md) · [API HTTP](docs/guides/api.md) ·
+[App de escritorio](docs/guides/ui.md).
+
+### App de escritorio
+
+```bash
+cargo run -p monitex-server -- --db ./monitex.db run   # API + motor
+cargo run -p monitex-desktop                            # app CPUI
+```
+
+La app guarda el token en `~/.config/monitex/session.json` (0600). Capturas y
+detalle de pantallas: [guía de UI](docs/guides/ui.md).
 
 ### API en 2 comandos
 

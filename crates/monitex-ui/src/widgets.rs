@@ -1,0 +1,239 @@
+//! Widgets reutilizables (se envuelven aquí para amortiguar cambios de CPUI).
+
+use cpui::{Rect, Sizing, Ui};
+use monitex_core::api_types::{ChannelDto, HeartbeatDto, IncidentDto, LastCheckDto, MonitorDto};
+
+use crate::format::{age, clock, duration, latency};
+
+/// Punto de estado (verde OK, rojo caído, gris sin datos).
+pub fn status_dot(ui: &mut Ui<'_>, last: Option<&LastCheckDto>) {
+    let theme = ui.theme();
+    let color = match last {
+        None => theme.muted_foreground,
+        Some(check) if check.ok => theme.success,
+        Some(_) => theme.danger,
+    };
+    ui.canvas(Sizing::Fixed(10.0), Sizing::Fixed(10.0))
+        .paint(move |painter| {
+            painter.rounded(Rect::new(0.0, 0.0, 10.0, 10.0), 5.0, color);
+        });
+}
+
+/// Tarjeta de un monitor en el dashboard. Devuelve `true` si se pulsó "Detalle".
+pub fn monitor_card(
+    ui: &mut Ui<'_>,
+    monitor: &MonitorDto,
+    project_name: &str,
+    selected: bool,
+) -> bool {
+    let theme = ui.theme();
+    let mut open = false;
+    let background = if selected { theme.muted } else { theme.surface };
+    ui.row()
+        .w_fill()
+        .p(12)
+        .gap(12)
+        .rounded(10)
+        .bg(background)
+        .items_center()
+        .children(|ui| {
+            status_dot(ui, monitor.last_check.as_ref());
+            ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                ui.text(&monitor.name);
+                ui.text(format_args!(
+                    "{} · {} · cada {}s",
+                    project_name, monitor.target, monitor.interval_s
+                ))
+                .text_sm()
+                .muted();
+            });
+            if let Some(last) = &monitor.last_check {
+                ui.column().gap(2).children(|ui| {
+                    let status = last
+                        .status_code
+                        .map(|code| format!(" · {code}"))
+                        .unwrap_or_default();
+                    ui.text(format_args!("{}{}", latency(last.latency_ms), status))
+                        .text_sm();
+                    ui.text(age(last.checked_at)).text_sm().muted();
+                });
+            }
+            badge_monitor(ui, monitor);
+            if ui.button("Detalle").small().clicked() {
+                open = true;
+            }
+        });
+    open
+}
+
+fn badge_monitor(ui: &mut Ui<'_>, monitor: &MonitorDto) {
+    if !monitor.enabled {
+        ui.badge("pausado").warning();
+        return;
+    }
+    match &monitor.last_check {
+        None => {
+            ui.badge("sin datos");
+        }
+        Some(check) if check.ok => {
+            ui.badge("OK").success();
+        }
+        Some(_) => {
+            ui.badge("CAÍDO").danger();
+        }
+    }
+}
+
+/// Fila de incidente para el detalle.
+pub fn incident_row(ui: &mut Ui<'_>, incident: &IncidentDto) {
+    let theme = ui.theme();
+    ui.row()
+        .w_fill()
+        .p(8)
+        .gap(8)
+        .rounded(8)
+        .bg(theme.surface)
+        .items_center()
+        .children(|ui| {
+            if incident.resolved_at.is_some() {
+                ui.badge("resuelto").success();
+            } else {
+                ui.badge("abierto").danger();
+            }
+            ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                ui.text(format_args!(
+                    "{} · {}",
+                    clock(incident.started_at),
+                    incident
+                        .cause
+                        .clone()
+                        .unwrap_or_else(|| "causa desconocida".to_owned())
+                ));
+                ui.text(format_args!("duración {}", duration(incident.duration_ms)))
+                    .text_sm()
+                    .muted();
+            });
+        });
+}
+
+/// Fila de chequeo reciente.
+pub fn check_row(ui: &mut Ui<'_>, check: &HeartbeatDto) {
+    let theme = ui.theme();
+    let (badge_text, ok) = if check.ok {
+        ("OK", true)
+    } else {
+        ("FALLO", false)
+    };
+    ui.row()
+        .w_fill()
+        .py(4)
+        .gap(8)
+        .items_center()
+        .children(|ui| {
+            if ok {
+                ui.badge(badge_text).success();
+            } else {
+                ui.badge(badge_text).danger();
+            }
+            ui.text(clock(check.checked_at)).text_sm().muted();
+            ui.text(latency(check.latency_ms)).text_sm();
+            let detail = match (&check.error_kind, check.status_code) {
+                (Some(error), _) => error.clone(),
+                (None, Some(status)) => format!("HTTP {status}"),
+                (None, None) => "—".to_owned(),
+            };
+            ui.text(detail).text_sm().text_color(if ok {
+                theme.muted_foreground
+            } else {
+                theme.danger
+            });
+        });
+}
+
+/// Barras de latencia de los últimos chequeos.
+pub fn sparkline(ui: &mut Ui<'_>, checks: &[HeartbeatDto]) {
+    let theme = ui.theme();
+    let accent = theme.accent;
+    let danger = theme.danger;
+    let empty = theme.muted_foreground;
+    let bars: Vec<(bool, u32)> = checks
+        .iter()
+        .take(60)
+        .rev()
+        .map(|check| (check.ok, check.latency_ms))
+        .collect();
+    ui.canvas(Sizing::FILL, Sizing::Fixed(72.0))
+        .rounded(8)
+        .paint(move |painter| {
+            let (width, height) = painter.size();
+            painter.rounded(Rect::new(0.0, height - 3.0, width, 2.0), 1.0, empty);
+            if bars.is_empty() {
+                return;
+            }
+            let peak = bars
+                .iter()
+                .map(|(_, value)| *value)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            let slot = (width / bars.len() as f32).min(14.0);
+            let bar_width = (slot - 3.0).max(2.0);
+            for (index, (ok, value)) in bars.iter().enumerate() {
+                let ratio = (*value as f32 / peak as f32).clamp(0.08, 1.0);
+                let bar_height = (height - 10.0) * ratio;
+                let x = index as f32 * slot + (slot - bar_width) / 2.0;
+                let y = height - bar_height - 4.0;
+                let color = if *ok { accent } else { danger };
+                painter.rounded(Rect::new(x, y, bar_width, bar_height), 2.0, color);
+            }
+        });
+}
+
+/// Fila resumen de un canal.
+pub fn channel_row(ui: &mut Ui<'_>, channel: &ChannelDto) -> bool {
+    let theme = ui.theme();
+    let mut test = false;
+    ui.row()
+        .w_fill()
+        .p(12)
+        .gap(10)
+        .rounded(10)
+        .bg(theme.surface)
+        .items_center()
+        .children(|ui| {
+            ui.column().w(Sizing::FILL).gap(2).children(|ui| {
+                ui.text(&channel.name);
+                ui.text(format_args!(
+                    "{} · secreto {}",
+                    channel.kind,
+                    if channel.has_secret {
+                        "cifrado"
+                    } else {
+                        "sin configurar"
+                    }
+                ))
+                .text_sm()
+                .muted();
+            });
+            match channel.kind.as_str() {
+                "telegram" => {
+                    ui.badge("telegram").primary();
+                }
+                "email" => {
+                    ui.badge("email");
+                }
+                _ => {
+                    ui.badge(channel.kind.clone());
+                }
+            }
+            if channel.enabled {
+                ui.badge("activo").success();
+            } else {
+                ui.badge("pausado").warning();
+            }
+            if ui.button("Probar").small().clicked() {
+                test = true;
+            }
+        });
+    test
+}
