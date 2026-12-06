@@ -5,6 +5,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### 0.1.7
+
+- Versión de prueba del instalador Android con `FileProvider` (mismo código que 0.1.6).
+
 ### Corregido (instalador Android, 0.1.6/0.1.7)
 
 - El APK se descarga en Rust (con verificación SHA-256) y se entrega al
