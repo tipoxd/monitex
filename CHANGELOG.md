@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (restauración de sesión Android, 0.1.9)
+
+- La sesión se carga en el primer frame de la UI: en Android `getFilesDir()`
+  no está disponible durante `MonitexApp::new()`, por lo que el arranque caía al
+  login aunque el archivo se hubiera guardado al iniciar sesión.
+- Versión 0.1.9 / versionCode 11.
+
 ### Corregido (detección de actualizaciones, 0.1.8)
 
 - La app elige la **versión semver más alta** del listado de releases, no el

@@ -441,6 +441,9 @@ pub struct MonitexApp {
     pub(crate) update_error: Option<String>,
     /// Última comprobación de actualización.
     pub(crate) last_update_check: Instant,
+    /// ¿Ya se intentó restaurar la sesión en el primer frame? (en Android
+    /// `files_dir()` no está disponible durante `new()`).
+    pub(crate) session_restored: bool,
     pub(crate) dev_open_delete_dialog: bool,
     pub(crate) project_rects: Vec<(cpui::Rect, i64)>,
     command_tx: Sender<Command>,
@@ -493,6 +496,7 @@ impl MonitexApp {
             update_installing: false,
             update_error: None,
             last_update_check: Instant::now(),
+            session_restored: false,
             dev_open_delete_dialog: false,
             project_rects: Vec::new(),
             command_tx,
@@ -1411,6 +1415,18 @@ impl App for MonitexApp {
             *slot = Some(ui.waker());
         }
         self.drain_events();
+        if !self.session_restored {
+            self.session_restored = true;
+            if self.session.is_none()
+                && self.screen == Screen::Login
+                && let Some(session) = session::load()
+            {
+                self.session = Some(session.clone());
+                self.screen = Screen::Dashboard;
+                self.dash.loading = true;
+                self.send(Command::Refresh { session });
+            }
+        }
         if self.update.is_none()
             && !self.update_installing
             && self.last_update_check.elapsed() >= Duration::from_secs(6 * 3600)
