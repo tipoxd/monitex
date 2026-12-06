@@ -51,6 +51,8 @@ pub enum EngineError {
 const MAX_IN_FLIGHT: usize = 32;
 /// Cada cuánto se recargan monitores/proyectos en `run_forever`.
 const REFRESH_MS: Timestamp = 60_000;
+/// Retraso (ms) a partir del cual un tick del scheduler cuenta como perdido.
+const MISSED_TICK_MS: Timestamp = 5_000;
 
 /// Resultado de un chequeo, listo para mostrar/loguear.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,9 +126,44 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
 
     /// Ejecuta un chequeo de un monitor y persiste el resultado.
     ///
+    /// Instrumenta métricas Prometheus desde el inicio hasta el resultado: gauge
+    /// de inflight, histograma de duración y contadores por `kind`/`outcome`,
+    /// incluso si el probe falla o el motor devuelve error (no hay `?` antes de
+    /// registrar).
+    ///
     /// # Errores
     /// Devuelve [`EngineError::Storage`] si no se puede persistir.
     pub async fn check_monitor(&self, monitor: &Monitor) -> Result<CheckReport, EngineError> {
+        let kind = check_kind_label(monitor);
+        let started = std::time::Instant::now();
+        let inflight = InflightGuard::new(kind);
+
+        let result = self.check_monitor_inner(monitor).await;
+
+        drop(inflight);
+        metrics::histogram!("monitex_check_duration_seconds", "kind" => kind)
+            .record(started.elapsed().as_secs_f64());
+
+        let outcome = match &result {
+            Ok(report) => outcome_label(report.ok, report.error),
+            Err(error) => engine_error_outcome_label(error),
+        };
+        metrics::counter!(
+            "monitex_checks_total",
+            "kind" => kind,
+            "outcome" => outcome
+        )
+        .increment(1);
+        if outcome == "timeout" {
+            metrics::counter!("monitex_check_timeouts_total", "kind" => kind).increment(1);
+        }
+
+        result
+    }
+
+    /// Cuerpo real del chequeo, separado para medir todo el trabajo en
+    /// [`Engine::check_monitor`] sin instrumentación intermedia.
+    async fn check_monitor_inner(&self, monitor: &Monitor) -> Result<CheckReport, EngineError> {
         let checked_at = self.clock.now();
         let outcome = self.probe.check(monitor).await;
         let result = CheckResult {
@@ -396,6 +433,7 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
                     fresh.insert(id, monitor);
                 }
                 monitors = fresh;
+                metrics::gauge!("monitex_scheduler_monitors").set(monitors.len() as f64);
                 next_refresh = now + REFRESH_MS;
                 tracing::debug!(monitores = monitors.len(), "agenda recargada");
             }
@@ -416,6 +454,11 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
             let Some(monitor) = monitors.get(&id).cloned() else {
                 continue;
             };
+            let delay_ms = (now - due).max(0);
+            metrics::gauge!("monitex_scheduler_tick_delay_seconds").set(delay_ms as f64 / 1_000.0);
+            if is_missed_tick(delay_ms) {
+                metrics::counter!("monitex_scheduler_missed_ticks_total").increment(1);
+            }
             let next_due = now + i64::from(monitor.interval_s) * 1_000;
             heap.push(Reverse((next_due, id)));
 
@@ -435,6 +478,60 @@ impl<S: Store, P: Probe + 'static, C: Clock + Clone + 'static> Engine<S, P, C> {
             });
         }
         Ok(())
+    }
+}
+
+/// Etiqueta `kind` de las métricas de chequeo (cardinalidad acotada).
+fn check_kind_label(monitor: &Monitor) -> &'static str {
+    monitor.kind.as_str()
+}
+
+/// Etiqueta `outcome` a partir del resultado del probe.
+fn outcome_label(ok: bool, error: Option<ErrorKind>) -> &'static str {
+    if ok {
+        return "success";
+    }
+    match error {
+        Some(ErrorKind::Timeout) => "timeout",
+        Some(ErrorKind::Connect) => "connect",
+        Some(ErrorKind::Dns) => "dns",
+        Some(ErrorKind::Tls) => "tls",
+        Some(ErrorKind::InvalidTarget) => "invalid_target",
+        Some(ErrorKind::Unsupported) => "unsupported",
+        // `BadStatus`/`BodyMismatch` no tienen etiqueta propia en el contrato.
+        Some(ErrorKind::BadStatus | ErrorKind::BodyMismatch) | None => "failure",
+    }
+}
+
+/// Etiqueta `outcome` cuando el motor falla antes de producir un
+/// [`CheckReport`] (persistencia, notificación o payload).
+fn engine_error_outcome_label(error: &EngineError) -> &'static str {
+    match error {
+        EngineError::Storage(_) | EngineError::Notify(_) | EngineError::Payload(_) => "failure",
+    }
+}
+
+/// ¿El tick llegó con más de [`MISSED_TICK_MS`] de retraso?
+fn is_missed_tick(delay_ms: Timestamp) -> bool {
+    delay_ms > MISSED_TICK_MS
+}
+
+/// Mantiene `monitex_checks_inflight` coherente incluso si el chequeo entra en
+/// pánico (el `Drop` siempre decrementa).
+struct InflightGuard {
+    kind: &'static str,
+}
+
+impl InflightGuard {
+    fn new(kind: &'static str) -> Self {
+        metrics::gauge!("monitex_checks_inflight", "kind" => kind).increment(1.0);
+        Self { kind }
+    }
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        metrics::gauge!("monitex_checks_inflight", "kind" => self.kind).decrement(1.0);
     }
 }
 
@@ -792,5 +889,41 @@ mod tests {
             })
             .collect();
         assert!(titles.iter().any(|title| title.contains("Sigue caído")));
+    }
+
+    #[test]
+    fn outcome_label_esta_acotado_por_error() {
+        assert_eq!(outcome_label(true, None), "success");
+        assert_eq!(outcome_label(false, Some(ErrorKind::Timeout)), "timeout");
+        assert_eq!(outcome_label(false, Some(ErrorKind::Connect)), "connect");
+        assert_eq!(outcome_label(false, Some(ErrorKind::Dns)), "dns");
+        assert_eq!(outcome_label(false, Some(ErrorKind::Tls)), "tls");
+        assert_eq!(
+            outcome_label(false, Some(ErrorKind::InvalidTarget)),
+            "invalid_target"
+        );
+        assert_eq!(
+            outcome_label(false, Some(ErrorKind::Unsupported)),
+            "unsupported"
+        );
+        assert_eq!(outcome_label(false, Some(ErrorKind::BadStatus)), "failure");
+        assert_eq!(
+            outcome_label(false, Some(ErrorKind::BodyMismatch)),
+            "failure"
+        );
+        assert_eq!(outcome_label(false, None), "failure");
+    }
+
+    #[test]
+    fn outcome_de_error_del_motor_es_failure() {
+        let error = EngineError::Payload("payload roto".into());
+        assert_eq!(engine_error_outcome_label(&error), "failure");
+    }
+
+    #[test]
+    fn umbral_de_tick_perdido_es_5s() {
+        assert!(!is_missed_tick(0));
+        assert!(!is_missed_tick(MISSED_TICK_MS));
+        assert!(is_missed_tick(MISSED_TICK_MS + 1));
     }
 }

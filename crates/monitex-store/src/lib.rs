@@ -20,7 +20,10 @@ use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
 use monitex_core::outbox::{OutboxEntry, OutboxItem, OutboxStatus};
 use monitex_core::plan::Plan;
 use monitex_core::project::{NewProject, Project};
-use monitex_core::repo::{MonitorFilter, MonitorStats, StorageError, Store, StoredAuthCode};
+use monitex_core::repo::{
+    MetricsSnapshot, MonitorFilter, MonitorStats, StorageError, Store, StoredAuthCode,
+};
+use monitex_core::time::{Clock, SystemClock};
 use monitex_core::time::{Timestamp, unix_ms};
 use monitex_core::user::{SessionContext, User};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -30,6 +33,7 @@ use sqlx::{FromRow, SqlitePool};
 #[derive(Debug, Clone)]
 pub struct SqliteStore {
     pool: SqlitePool,
+    path: Option<std::path::PathBuf>,
 }
 
 impl SqliteStore {
@@ -57,7 +61,10 @@ impl SqliteStore {
             .connect_with(options)
             .await
             .map_err(db_error)?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            path: Some(path.to_path_buf()),
+        })
     }
 
     /// Base de datos en memoria (tests).
@@ -73,7 +80,7 @@ impl SqliteStore {
             .connect_with(options)
             .await
             .map_err(db_error)?;
-        Ok(Self { pool })
+        Ok(Self { pool, path: None })
     }
 
     /// Aplica las migraciones embebidas.
@@ -1205,6 +1212,72 @@ impl Store for SqliteStore {
                 })
             })
             .collect()
+    }
+
+    async fn metrics_snapshot(&self) -> Result<MetricsSnapshot, StorageError> {
+        let monitors = sqlx::query_as::<_, (i64, i64, i64, i64)>(
+            "SELECT
+                COUNT(*),
+                COALESCE(SUM(CASE WHEN m.enabled = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN m.enabled = 1 AND
+                    (SELECT cr.ok FROM check_results cr
+                     WHERE cr.monitor_id = m.id
+                     ORDER BY cr.checked_at DESC, cr.id DESC LIMIT 1) = 1
+                    THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN m.enabled = 1 AND
+                    (SELECT cr.ok FROM check_results cr
+                     WHERE cr.monitor_id = m.id
+                     ORDER BY cr.checked_at DESC, cr.id DESC LIMIT 1) = 0
+                    THEN 1 ELSE 0 END), 0)
+             FROM monitors m",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_error)?;
+        let incidents_open = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM incidents WHERE resolved_at IS NULL",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_error)?;
+        let (outbox_pending, outbox_oldest_at) = sqlx::query_as::<_, (i64, Option<i64>)>(
+            "SELECT COUNT(*), MIN(next_attempt_at) FROM notification_outbox
+             WHERE sent_at IS NULL",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_error)?;
+        let now = SystemClock.now();
+        let outbox_oldest_ms = outbox_oldest_at.map(|at| (now - at).max(0));
+        let db_size_bytes = self
+            .path
+            .as_ref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map_or(0, |metadata| metadata.len() as i64);
+        let db_wal_bytes = self
+            .path
+            .as_ref()
+            .and_then(|path| {
+                let wal = path.with_extension(format!(
+                    "{} -wal",
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or("db")
+                ));
+                std::fs::metadata(wal).ok()
+            })
+            .map_or(0, |metadata| metadata.len() as i64);
+        Ok(MetricsSnapshot {
+            monitors_total: monitors.0,
+            monitors_enabled: monitors.1,
+            monitors_up: monitors.2,
+            monitors_down: monitors.3,
+            incidents_open,
+            outbox_pending,
+            outbox_oldest_ms,
+            db_size_bytes,
+            db_wal_bytes,
+        })
     }
 
     async fn monitor_stats(

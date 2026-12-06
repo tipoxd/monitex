@@ -5,6 +5,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (métricas Prometheus, 0.1.14)
+
+- Endpoint `/metrics` **opt-in** en un listener separado (`127.0.0.1:9100` por
+  defecto). Si el bind no es loopback exige token Bearer y falla cerrado si
+  falta; token comparado en tiempo constante y validado contra `Host` loopback
+  para evitar DNS rebinding.
+- Métricas de proceso (`process_*`), HTTP de la API, chequeos (`kind`,
+  `outcome`), scheduler, notificaciones/outbox y snapshot de BD/WAL.
+- `/healthz` y `/readyz`; `/readyz` devuelve 503 hasta el primer snapshot.
+- Documentación (`docs/guides/metricas.md`,
+  `docs/architecture/observability.md`) y `scripts/test-metrics-security.sh`.
+- Versión 0.1.14 / versionCode 16.
+
 ### Mejorado (distribución de acciones, 0.1.13)
 
 - Cabecera móvil simplificada: una acción primaria **Monitor** y un menú **Más**

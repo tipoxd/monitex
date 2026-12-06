@@ -121,12 +121,56 @@ impl<S: Store, F: NotifierFactory, C: Clock + Clone> OutboxWorker<S, F, C> {
         }
     }
 
+    /// Envía una notificación pendiente instrumentando métricas Prometheus.
+    ///
+    /// La etiqueta `channel` se deriva del [`Channel`] cargado (tipos acotados:
+    /// telegram/email/webhook); nunca se usan ids, correos ni tokens.
     async fn try_send(&self, item: &OutboxItem) -> Result<(), NotifyError> {
         let channel = self
             .store
             .channel(item.channel_id)
             .await
             .map_err(|error| NotifyError::InvalidConfig(format!("canal: {error}")))?;
+        let channel_kind = channel_label(&channel);
+
+        let started = std::time::Instant::now();
+        let result = self.send_with_channel(&channel, item).await;
+        let elapsed = started.elapsed().as_secs_f64();
+
+        match &result {
+            Ok(()) => {
+                metrics::counter!(
+                    "monitex_notifications_total",
+                    "channel" => channel_kind,
+                    "outcome" => "success"
+                )
+                .increment(1);
+            }
+            Err(_) => {
+                metrics::counter!(
+                    "monitex_notifications_total",
+                    "channel" => channel_kind,
+                    "outcome" => "failure"
+                )
+                .increment(1);
+                metrics::counter!("monitex_notifications_failed_total", "channel" => channel_kind)
+                    .increment(1);
+            }
+        }
+        metrics::histogram!(
+            "monitex_notification_duration_seconds",
+            "channel" => channel_kind
+        )
+        .record(elapsed);
+
+        result
+    }
+
+    async fn send_with_channel(
+        &self,
+        channel: &Channel,
+        item: &OutboxItem,
+    ) -> Result<(), NotifyError> {
         if !channel.enabled {
             return Err(NotifyError::InvalidConfig("canal deshabilitado".to_owned()));
         }
@@ -139,7 +183,7 @@ impl<S: Store, F: NotifierFactory, C: Clock + Clone> OutboxWorker<S, F, C> {
         let plaintext = self.cipher.decrypt(&secret_enc)?;
         let secret: ChannelSecret = serde_json::from_slice(&plaintext)
             .map_err(|error| NotifyError::Cipher(format!("secreto corrupto: {error}")))?;
-        let notifier = self.factory.build(&channel, &secret)?;
+        let notifier = self.factory.build(channel, &secret)?;
         let message: RenderedMessage = serde_json::from_str(&item.payload_json)
             .map_err(|error| NotifyError::Cipher(format!("payload inválido: {error}")))?;
         notifier.send(&message).await
@@ -194,12 +238,20 @@ impl<S: Store, F: NotifierFactory, C: Clock + Clone> OutboxWorker<S, F, C> {
     }
 }
 
+/// Etiqueta `channel` de las métricas a partir del canal cargado.
+///
+/// Solo devuelve valores acotados por el tipo de canal (`telegram`, `email`,
+/// `webhook`); nunca ids, correos ni tokens.
+fn channel_label(channel: &Channel) -> &'static str {
+    channel.config.kind().as_str()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
-    use monitex_core::channel::{ChannelConfig, NewChannel};
+    use monitex_core::channel::{ChannelConfig, NewChannel, TlsMode};
     use monitex_core::incident::{IncidentEvent, IncidentEventKind};
     use monitex_core::monitor::{HttpMethod, MonitorKind, NewMonitor};
     use monitex_core::notification::{RenderedMessage, render_test};
@@ -446,5 +498,41 @@ mod tests {
         let entries = fixture.store.outbox_entries(account.id, 10).await.unwrap();
         assert_eq!(entries[0].status, monitex_core::OutboxStatus::Pending);
         assert_eq!(entries[0].next_attempt_at, 2_000 + 7_000);
+    }
+
+    fn channel_with(config: ChannelConfig) -> Channel {
+        Channel {
+            id: monitex_core::ids::ChannelId::new(1),
+            account_id: monitex_core::ids::AccountId::new(1),
+            name: "prueba".into(),
+            config,
+            has_secret: true,
+            enabled: true,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn etiqueta_de_canal_esta_acotada() {
+        let telegram = channel_with(ChannelConfig::Telegram {
+            chat_id: "42".into(),
+            silent: false,
+        });
+        assert_eq!(channel_label(&telegram), "telegram");
+
+        let email = channel_with(ChannelConfig::Email {
+            host: "smtp.ejemplo.com".into(),
+            port: 587,
+            tls: TlsMode::StartTls,
+            from: "alertas@ejemplo.com".into(),
+            to: vec!["yo@ejemplo.com".into()],
+            username: "alertas@ejemplo.com".into(),
+        });
+        assert_eq!(channel_label(&email), "email");
+
+        let webhook = channel_with(ChannelConfig::Webhook {
+            url: "https://ejemplo.com/hook".into(),
+        });
+        assert_eq!(channel_label(&webhook), "webhook");
     }
 }

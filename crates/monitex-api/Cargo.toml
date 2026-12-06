@@ -26,6 +26,9 @@ data-encoding.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+subtle.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true

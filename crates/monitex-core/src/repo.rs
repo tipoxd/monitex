@@ -38,6 +38,29 @@ pub struct MonitorStats {
     pub incidents_30d: i64,
 }
 
+/// Snapshot agregado para métricas (sin datos personales).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MetricsSnapshot {
+    /// Monitores totales.
+    pub monitors_total: i64,
+    /// Monitores activos.
+    pub monitors_enabled: i64,
+    /// Monitores activos cuyo último chequeo fue OK.
+    pub monitors_up: i64,
+    /// Monitores activos cuyo último chequeo falló.
+    pub monitors_down: i64,
+    /// Incidentes abiertos.
+    pub incidents_open: i64,
+    /// Notificaciones pendientes de envío.
+    pub outbox_pending: i64,
+    /// Antigüedad (ms) de la notificación pendiente más antigua.
+    pub outbox_oldest_ms: Option<i64>,
+    /// Tamaño del archivo de BD en bytes.
+    pub db_size_bytes: i64,
+    /// Tamaño del WAL en bytes.
+    pub db_wal_bytes: i64,
+}
+
 /// Código de un solo uso guardado (hash) para recuperar/cambiar contraseña.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredAuthCode {
@@ -393,6 +416,9 @@ pub trait Store: Clone + Send + Sync + 'static {
         monitor: MonitorId,
         limit: u32,
     ) -> Result<Vec<CheckResult>, StorageError>;
+
+    /// Snapshot agregado para métricas Prometheus.
+    async fn metrics_snapshot(&self) -> Result<MetricsSnapshot, StorageError>;
 
     /// Estadísticas agregadas de un monitor (uptime, latencia, incidentes).
     async fn monitor_stats(

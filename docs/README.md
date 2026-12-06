@@ -16,6 +16,8 @@ El **por qué / para qué / estado** vive en el vault de Obsidian
 | [architecture/notifications.md](architecture/notifications.md) | Canales, outbox, secretos y plantillas |
 | [architecture/modos-y-planes.md](architecture/modos-y-planes.md) | Self-hosted vs cloud, planes y cuotas |
 | [architecture/security.md](architecture/security.md) | Autenticación, aislamiento y secretos |
+| [architecture/observability.md](architecture/observability.md) | Métricas Prometheus: diseño, exposición y seguridad |
+| [guides/metricas.md](guides/metricas.md) | Activar /metrics, scrape de Prometheus y pruebas |
 | [adr/](adr/) | Decisiones de arquitectura (inmutables) |
 | [guides/getting-started.md](guides/getting-started.md) | Levantar el proyecto desde cero |
 | [guides/uso-cli.md](guides/uso-cli.md) | Crear proyectos/monitores y chequear desde la CLI |

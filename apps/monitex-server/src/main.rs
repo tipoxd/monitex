@@ -13,10 +13,12 @@
 //! ```
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use monitex_api::AppState;
+use monitex_api::metrics::MetricsConfig;
 use monitex_core::channel::{ChannelConfig, ChannelSecret, NewChannel, TlsMode};
 use monitex_core::ids::ChannelId;
 use monitex_core::monitor::{HttpMethod, MonitorKind, NewMonitor};
@@ -738,6 +740,9 @@ fn print_report(report: &CheckReport) {
     }
 }
 
+/// Cada cuánto se recogen las métricas de proceso (CPU, RSS, fds...).
+const PROCESS_METRICS_INTERVAL: Duration = Duration::from_secs(10);
+
 async fn run_forever(
     store: &SqliteStore,
     db: &Path,
@@ -747,7 +752,70 @@ async fn run_forever(
     let engine = Engine::new(store.clone(), Probes::new(), monitex_core::SystemClock);
     let cipher = load_cipher(db, secret_key)?;
     let worker = OutboxWorker::new(store.clone(), cipher.clone());
-    let api = monitex_api::router(AppState::new(store.clone(), cipher));
+
+    // Métricas: configurar y validar antes de abrir ningún listener. Si el
+    // bind no es loopback y falta token, `from_env` falla y el servidor no
+    // arranca (mejor eso que exponer /metrics sin autenticación).
+    let metrics_config = MetricsConfig::from_env()
+        .map_err(|error| anyhow::anyhow!("configuración de métricas Prometheus: {error}"))?;
+    let metrics = monitex_api::metrics::init(metrics_config.clone())
+        .map_err(|error| anyhow::anyhow!("no se pudieron inicializar las métricas: {error}"))?;
+
+    // Listener de métricas separado del público: el middleware de la API no
+    // cuenta los scrapes de Prometheus.
+    let mut metrics_address = None;
+    if let Some(metrics) = &metrics {
+        let listener = tokio::net::TcpListener::bind(metrics_config.bind)
+            .await
+            .with_context(|| {
+                format!(
+                    "no se pudo escuchar las métricas en {}",
+                    metrics_config.bind
+                )
+            })?;
+        let address = listener
+            .local_addr()
+            .context("dirección local de las métricas")?;
+        metrics_address = Some(address);
+
+        let metrics_server = metrics.clone();
+        tokio::spawn(async move {
+            if let Err(error) = axum::serve(listener, metrics_server.router()).await {
+                tracing::error!(%error, "el listener de métricas se detuvo");
+            }
+        });
+
+        // Refresca el snapshot que se vuelca a gauges en cada scrape.
+        let snapshot_store = store.clone();
+        let snapshot_metrics = metrics.clone();
+        let cache = Duration::from_millis(metrics_config.cache_ms);
+        tokio::spawn(async move {
+            loop {
+                match snapshot_store.metrics_snapshot().await {
+                    Ok(snapshot) => snapshot_metrics.set_snapshot(snapshot),
+                    Err(error) => {
+                        tracing::warn!(%error, "no se pudo leer el snapshot de métricas");
+                    }
+                }
+                tokio::time::sleep(cache).await;
+            }
+        });
+
+        // Proceso: CPU, memoria, fds y threads (dependencia `metrics-process`).
+        let process_collector = metrics_process::Collector::default();
+        process_collector.describe();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(PROCESS_METRICS_INTERVAL);
+            loop {
+                ticker.tick().await;
+                process_collector.collect();
+            }
+        });
+    }
+
+    // La API pública sí mide sus propias peticiones (incluido /api/v1/health).
+    let api = monitex_api::router(AppState::new(store.clone(), cipher))
+        .layer(monitex_api::metrics::http_layer());
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .with_context(|| format!("no se pudo escuchar en {bind}"))?;
@@ -755,6 +823,19 @@ async fn run_forever(
     let monitors = engine.list_checkable().await?;
     let account = store.bootstrap().await?;
     let channels = store.list_channels(account.id).await?.len();
+    if let Some(metrics_address) = metrics_address {
+        tracing::info!(
+            bind = %metrics_address,
+            loopback = metrics_config.is_loopback(),
+            token = metrics_config.token.is_some(),
+            cache_ms = metrics_config.cache_ms,
+            "métricas Prometheus activas"
+        );
+    } else {
+        tracing::debug!(
+            "métricas Prometheus desactivadas (MONITEX_METRICS_ENABLED no está en true)"
+        );
+    }
     tracing::info!(
         monitores = monitors.len(),
         canales = channels,
