@@ -16,11 +16,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use monitex_core::channel::{ChannelConfig, ChannelSecret, NewChannel, TlsMode};
+use monitex_core::ids::ChannelId;
 use monitex_core::monitor::{HttpMethod, MonitorKind, NewMonitor};
 use monitex_core::project::NewProject;
 use monitex_core::time::{format_duration_ms, format_timestamp};
 use monitex_core::{Account, BRANDING, MonitorId, Store, Transition, VERSION, slugify};
-use monitex_engine::{CheckReport, Engine, Probes};
+use monitex_engine::{CheckReport, Engine, OutboxWorker, Probes};
+use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
 
 #[derive(Debug, Parser)]
@@ -42,6 +45,10 @@ struct Cli {
     /// Nivel de log: error, warn, info, debug, trace.
     #[arg(long, env = "MONITEX_LOG", default_value = "info", global = true)]
     log: String,
+
+    /// Clave maestra de secretos (por defecto `<dir de la BD>/secrets.key`).
+    #[arg(long, env = "MONITEX_SECRET_KEY_FILE", global = true)]
+    secret_key: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -72,8 +79,103 @@ enum Command {
     },
     /// Arranca el motor en bucle (24/7).
     Run,
+    /// Canales de notificación (Telegram, email).
+    Channels {
+        #[command(subcommand)]
+        cmd: ChannelsCommand,
+    },
+    /// Cola de notificaciones.
+    Outbox {
+        #[command(subcommand)]
+        cmd: OutboxCommand,
+    },
     /// Estado del servidor: BD, cuenta, plan y cuotas.
     Health,
+}
+
+#[derive(Debug, Subcommand)]
+enum ChannelsCommand {
+    /// Crea un canal de Telegram.
+    AddTelegram {
+        /// Nombre visible.
+        #[arg(long)]
+        name: String,
+        /// Id del chat o grupo (puede ser negativo, p. ej. -1001234567890).
+        #[arg(long, allow_hyphen_values = true)]
+        chat_id: String,
+        /// Token del bot (BotFather).
+        #[arg(long, env = "MONITEX_TELEGRAM_BOT_TOKEN")]
+        token: String,
+        /// Enviar sin sonido.
+        #[arg(long)]
+        silent: bool,
+    },
+    /// Crea un canal de email (SMTP).
+    AddEmail {
+        /// Nombre visible.
+        #[arg(long)]
+        name: String,
+        /// Host SMTP.
+        #[arg(long)]
+        host: String,
+        /// Puerto SMTP.
+        #[arg(long, default_value_t = 587)]
+        port: u16,
+        /// TLS: starttls (587), implicit (465) o none.
+        #[arg(long, default_value = "starttls")]
+        tls: String,
+        /// Remitente.
+        #[arg(long)]
+        from: String,
+        /// Destinatario (repetible).
+        #[arg(long = "to", required = true)]
+        to: Vec<String>,
+        /// Usuario SMTP.
+        #[arg(long, default_value = "")]
+        username: String,
+        /// Contraseña SMTP (mejor usar MONITEX_SMTP_PASSWORD).
+        #[arg(long, env = "MONITEX_SMTP_PASSWORD")]
+        password: Option<String>,
+    },
+    /// Lista canales.
+    List,
+    /// Envía un mensaje de prueba por un canal.
+    Test {
+        /// Id del canal.
+        id: i64,
+    },
+    /// Asocia un canal a un monitor.
+    Link {
+        /// Id del canal.
+        channel: i64,
+        /// Id del monitor.
+        monitor: i64,
+    },
+    /// Activa un canal.
+    Enable {
+        /// Id del canal.
+        id: i64,
+    },
+    /// Desactiva un canal.
+    Disable {
+        /// Id del canal.
+        id: i64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum OutboxCommand {
+    /// Procesa ahora las notificaciones pendientes.
+    Drain,
+    /// Muestra las últimas entradas de la cola.
+    List {
+        /// Cuántas entradas mostrar.
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Filtrar por estado: pending, sent, failed.
+        #[arg(long)]
+        status: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -156,16 +258,21 @@ enum MonitorsCommand {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
-    init_tracing(&cli.log);
-    let store = open_store(&cli.db).await?;
+    let Cli {
+        db,
+        log,
+        secret_key,
+        command,
+    } = Cli::parse();
+    init_tracing(&log);
+    let store = open_store(&db).await?;
 
-    match cli.command {
+    match command {
         Command::Db { cmd } => match cmd {
             DbCommand::Init => {
                 println!(
                     "base de datos lista: {} ({})",
-                    cli.db.display(),
+                    db.display(),
                     format_timestamp(monitex_core::time::unix_ms())
                 );
             }
@@ -213,9 +320,19 @@ async fn main() -> Result<()> {
             MonitorsCommand::Enable { id } => set_enabled(&store, id, true).await?,
             MonitorsCommand::Disable { id } => set_enabled(&store, id, false).await?,
         },
-        Command::Check { monitor } => check_once(&store, monitor).await?,
-        Command::Run => run_forever(&store).await?,
-        Command::Health => health(&store, &cli.db).await?,
+        Command::Check { monitor } => {
+            check_once(&store, monitor, &db, secret_key.as_deref()).await?;
+        }
+        Command::Run => {
+            run_forever(&store, &db, secret_key.as_deref()).await?;
+        }
+        Command::Channels { cmd } => {
+            channels_command(&store, &db, secret_key.as_deref(), cmd).await?;
+        }
+        Command::Outbox { cmd } => {
+            outbox_command(&store, &db, secret_key.as_deref(), cmd).await?;
+        }
+        Command::Health => health(&store, &db).await?,
     }
     Ok(())
 }
@@ -454,7 +571,12 @@ async fn set_enabled(store: &SqliteStore, id: i64, enabled: bool) -> Result<()> 
     Ok(())
 }
 
-async fn check_once(store: &SqliteStore, only: Option<i64>) -> Result<()> {
+async fn check_once(
+    store: &SqliteStore,
+    only: Option<i64>,
+    db: &Path,
+    secret_key: Option<&Path>,
+) -> Result<()> {
     let engine = Engine::new(store.clone(), Probes::new(), monitex_core::SystemClock);
     let monitors = match only {
         Some(id) => {
@@ -491,6 +613,15 @@ async fn check_once(store: &SqliteStore, only: Option<i64>) -> Result<()> {
         "\n{} monitores · {ok} OK · {failed} con fallo",
         monitors.len()
     );
+
+    if let Ok(cipher) = load_cipher(db, secret_key) {
+        let worker = OutboxWorker::new(store.clone(), cipher);
+        match worker.dispatch_due().await {
+            Ok(sent) if sent > 0 => println!("notificaciones enviadas: {sent}"),
+            Ok(_) => {}
+            Err(error) => eprintln!("aviso: no se pudo procesar el outbox: {error}"),
+        }
+    }
     Ok(())
 }
 
@@ -530,17 +661,23 @@ fn print_report(report: &CheckReport) {
     }
 }
 
-async fn run_forever(store: &SqliteStore) -> Result<()> {
+async fn run_forever(store: &SqliteStore, db: &Path, secret_key: Option<&Path>) -> Result<()> {
     let engine = Engine::new(store.clone(), Probes::new(), monitex_core::SystemClock);
+    let cipher = load_cipher(db, secret_key)?;
+    let worker = OutboxWorker::new(store.clone(), cipher);
     let monitors = engine.list_checkable().await?;
+    let account = store.bootstrap().await?;
+    let channels = store.list_channels(account.id).await?.len();
     tracing::info!(
         monitores = monitors.len(),
+        canales = channels,
         "motor iniciado; Ctrl-C para detener"
     );
     tokio::select! {
         result = engine.run_forever() => {
             result.context("el motor se detuvo con error")?;
         }
+        _ = worker.run_forever() => {}
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("apagando (Ctrl-C)");
         }
@@ -628,4 +765,245 @@ fn unlimited(limit: i64) -> String {
     } else {
         limit.to_string()
     }
+}
+
+// --------------------------------------------------------------------------
+// Canales de notificación
+// --------------------------------------------------------------------------
+
+fn load_cipher(db: &Path, secret_key: Option<&Path>) -> Result<Cipher> {
+    let path = secret_key
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| Cipher::default_key_path(db));
+    Cipher::from_env_or_file(&path).context("clave maestra de secretos")
+}
+
+async fn channels_command(
+    store: &SqliteStore,
+    db: &Path,
+    secret_key: Option<&Path>,
+    command: ChannelsCommand,
+) -> Result<()> {
+    match command {
+        ChannelsCommand::AddTelegram {
+            name,
+            chat_id,
+            token,
+            silent,
+        } => {
+            let account = store.bootstrap().await?;
+            let secret = ChannelSecret::Telegram { bot_token: token };
+            secret
+                .validate()
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            let new_channel = NewChannel {
+                account_id: account.id,
+                name,
+                config: ChannelConfig::Telegram { chat_id, silent },
+            };
+            new_channel
+                .validate()
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            let cipher = load_cipher(db, secret_key)?;
+            let secret_enc =
+                cipher.encrypt(&serde_json::to_vec(&secret).context("serializando el secreto")?)?;
+            let channel = store
+                .create_channel(&new_channel, Some(&secret_enc))
+                .await?;
+            println!(
+                "canal creado: #{} {} (telegram, secreto cifrado)",
+                channel.id, channel.name
+            );
+            println!(
+                "asócialo a un monitor con: channels link {} <monitor-id>",
+                channel.id
+            );
+        }
+        ChannelsCommand::AddEmail {
+            name,
+            host,
+            port,
+            tls,
+            from,
+            to,
+            username,
+            password,
+        } => {
+            let account = store.bootstrap().await?;
+            let tls = TlsMode::from_str_lossy(&tls)
+                .with_context(|| format!("tls inválido: {tls} (usa starttls, implicit o none)"))?;
+            let secret = ChannelSecret::Email { password };
+            let new_channel = NewChannel {
+                account_id: account.id,
+                name,
+                config: ChannelConfig::Email {
+                    host,
+                    port,
+                    tls,
+                    from,
+                    to,
+                    username,
+                },
+            };
+            new_channel
+                .validate()
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            let cipher = load_cipher(db, secret_key)?;
+            let secret_enc =
+                cipher.encrypt(&serde_json::to_vec(&secret).context("serializando el secreto")?)?;
+            let channel = store
+                .create_channel(&new_channel, Some(&secret_enc))
+                .await?;
+            println!(
+                "canal creado: #{} {} (email, secreto cifrado)",
+                channel.id, channel.name
+            );
+            println!(
+                "asócialo a un monitor con: channels link {} <monitor-id>",
+                channel.id
+            );
+        }
+        ChannelsCommand::List => channel_list(store).await?,
+        ChannelsCommand::Test { id } => {
+            channel_test(store, db, secret_key, id).await?;
+        }
+        ChannelsCommand::Link { channel, monitor } => {
+            channel_link(store, channel, monitor).await?;
+        }
+        ChannelsCommand::Enable { id } => channel_set_enabled(store, id, true).await?,
+        ChannelsCommand::Disable { id } => channel_set_enabled(store, id, false).await?,
+    }
+    Ok(())
+}
+
+#[allow(clippy::print_literal)] // cabeceras de tabla alineadas
+async fn channel_list(store: &SqliteStore) -> Result<()> {
+    let account = store.bootstrap().await?;
+    let channels = store.list_channels(account.id).await?;
+    if channels.is_empty() {
+        println!("no hay canales; crea uno con `channels add-telegram` o `channels add-email`");
+        return Ok(());
+    }
+    println!(
+        "{:<5} {:<24} {:<10} {:<8} {}",
+        "ID", "NOMBRE", "TIPO", "SECRETO", "ESTADO"
+    );
+    for channel in channels {
+        println!(
+            "{:<5} {:<24} {:<10} {:<8} {}",
+            channel.id,
+            channel.name,
+            channel.kind(),
+            if channel.has_secret { "sí" } else { "no" },
+            if channel.enabled { "activo" } else { "pausado" }
+        );
+    }
+    Ok(())
+}
+
+async fn channel_test(
+    store: &SqliteStore,
+    db: &Path,
+    secret_key: Option<&Path>,
+    id: i64,
+) -> Result<()> {
+    let channel = store
+        .channel(ChannelId::new(id))
+        .await
+        .with_context(|| format!("canal #{id} no encontrado"))?;
+    let secret_enc = store
+        .channel_secret(channel.id)
+        .await?
+        .context("el canal no tiene secreto guardado")?;
+    let cipher = load_cipher(db, secret_key)?;
+    let plaintext = cipher.decrypt(&secret_enc)?;
+    let secret: ChannelSecret =
+        serde_json::from_slice(&plaintext).context("secreto corrupto o clave distinta")?;
+    let notifier = monitex_notify::notifier_for(&channel, &secret)?;
+    notifier
+        .send(&monitex_core::render_test())
+        .await
+        .context("no se pudo enviar la prueba")?;
+    println!(
+        "✅ prueba enviada por «{}» ({})",
+        channel.name,
+        channel.kind()
+    );
+    Ok(())
+}
+
+async fn channel_link(store: &SqliteStore, channel: i64, monitor: i64) -> Result<()> {
+    let channel = store
+        .channel(ChannelId::new(channel))
+        .await
+        .with_context(|| format!("canal #{channel} no encontrado"))?;
+    let monitor = store
+        .monitor(MonitorId::new(monitor))
+        .await
+        .with_context(|| format!("monitor #{monitor} no encontrado"))?;
+    store.link_channel(monitor.id, channel.id).await?;
+    println!(
+        "canal «{}» asociado al monitor «{}»",
+        channel.name, monitor.name
+    );
+    Ok(())
+}
+
+async fn channel_set_enabled(store: &SqliteStore, id: i64, enabled: bool) -> Result<()> {
+    let channel = store.channel(ChannelId::new(id)).await?;
+    store.set_channel_enabled(channel.id, enabled).await?;
+    println!(
+        "canal #{} {} {}",
+        channel.id,
+        channel.name,
+        if enabled { "activado" } else { "pausado" }
+    );
+    Ok(())
+}
+
+#[allow(clippy::print_literal)] // cabeceras de tabla alineadas
+async fn outbox_command(
+    store: &SqliteStore,
+    db: &Path,
+    secret_key: Option<&Path>,
+    command: OutboxCommand,
+) -> Result<()> {
+    match command {
+        OutboxCommand::Drain => {
+            let cipher = load_cipher(db, secret_key)?;
+            let worker = OutboxWorker::new(store.clone(), cipher);
+            let sent = worker.dispatch_due().await?;
+            println!("notificaciones enviadas: {sent}");
+        }
+        OutboxCommand::List { limit, status } => {
+            let account = store.bootstrap().await?;
+            let entries = store.outbox_entries(account.id, limit).await?;
+            if entries.is_empty() {
+                println!("el outbox está vacío");
+                return Ok(());
+            }
+            let filter = status.map(|value| value.to_ascii_lowercase());
+            println!(
+                "{:<5} {:<24} {:<9} {:>4}  {:<21} {}",
+                "ID", "CANAL", "ESTADO", "INT", "PRÓXIMO", "ERROR"
+            );
+            for entry in entries {
+                if let Some(filter) = &filter
+                    && entry.status.as_str() != filter
+                {
+                    continue;
+                }
+                println!(
+                    "{:<5} {:<24} {:<9} {:>4}  {:<21} {}",
+                    entry.id,
+                    entry.channel_name,
+                    entry.status,
+                    entry.attempts,
+                    format_timestamp(entry.next_attempt_at),
+                    entry.last_error.unwrap_or_default()
+                );
+            }
+        }
+    }
+    Ok(())
 }

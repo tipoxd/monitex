@@ -20,6 +20,12 @@ Telegram devuelve error.
    `chat.id` (negativo, p. ej. `-1001234567890`).
 4. Topics de foro: además del `chat_id`, guardar `message_thread_id`.
 
+## 2b. Proxy o mock (desarrollo)
+
+`MONITEX_TELEGRAM_API_BASE=http://127.0.0.1:18575` apunta el adaptador a un
+servidor local que imite `POST /bot<TOKEN>/sendMessage`. Útil para probar el
+pipeline completo sin bot real (así se validó F2).
+
 ## 3. Probar el envío
 
 ```bash

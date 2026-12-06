@@ -18,10 +18,13 @@
 
 pub mod account;
 pub mod branding;
+pub mod channel;
 pub mod check;
 pub mod ids;
 pub mod incident;
 pub mod monitor;
+pub mod notification;
+pub mod outbox;
 pub mod plan;
 pub mod project;
 pub mod repo;
@@ -30,10 +33,19 @@ pub mod uptime;
 
 pub use account::Account;
 pub use branding::BRANDING;
+pub use channel::{
+    Channel, ChannelConfig, ChannelKind, ChannelSecret, ChannelValidationError, NewChannel,
+    SecretValidationError, TlsMode,
+};
 pub use check::{CheckResult, CheckSnapshot, ErrorKind, ProbeOutcome};
 pub use ids::{AccountId, ChannelId, CheckId, EventId, IncidentId, MonitorId, ProjectId};
 pub use incident::{Incident, IncidentEvent, IncidentEventKind, Transition, decide};
 pub use monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor, ValidationError};
+pub use notification::{
+    REMINDER_MINUTES_DEFAULT, RenderedMessage, render_incident_opened, render_incident_resolved,
+    render_reminder, render_test,
+};
+pub use outbox::{MAX_ATTEMPTS, OutboxEntry, OutboxItem, OutboxStatus, retry_delay_ms};
 pub use plan::Plan;
 pub use project::{NewProject, Project, slugify};
 pub use repo::{MonitorFilter, StorageError, Store};

@@ -4,7 +4,7 @@
 Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
 cae.
 
-> **Estado: F1 (motor de chequeos funcionando).** El nombre y el logo son provisionales y
+> **Estado: F2 (alertas por Telegram/SMTP funcionando).** El nombre y el logo son provisionales y
 > se cambian en `branding.toml` + `assets/branding/` (ver
 > [docs/guides/renombrar.md](docs/guides/renombrar.md)).
 
@@ -16,6 +16,7 @@ cae.
 |---|---|
 | **F0** ✅ | Estructura, marca, documentación, ventana mínima con CPUI |
 | **F1** ✅ | Dominio, SQLite, motor de chequeos HTTP/TCP y CLI del servidor |
+| **F2** ✅ | Alertas Telegram + SMTP, secretos cifrados y outbox con reintentos |
 | **F2** | Alertas Telegram + SMTP con outbox y reintentos |
 | **F3** | API `/api/v1`, autenticación, cuentas y planes |
 | **F4** | UI de escritorio completa (Linux primero) |
@@ -60,6 +61,15 @@ cargo run -p monitex-server -- --db ./monitex.db projects add --name "APIs Larav
 cargo run -p monitex-server -- --db ./monitex.db monitors add \
   --project apis-laravel --name web --url https://example.com
 cargo run -p monitex-server -- --db ./monitex.db check
+```
+
+Las alertas se configuran por canal (Telegram o SMTP) y se asocian a monitores:
+
+```bash
+cargo run -p monitex-server -- --db ./monitex.db channels add-telegram \
+  --name "Telegram alertas" --chat-id "-1001234567890" --token "123456:ABC..."
+cargo run -p monitex-server -- --db ./monitex.db channels link 1 1
+cargo run -p monitex-server -- --db ./monitex.db channels test 1
 ```
 
 Guías: [empezar](docs/guides/getting-started.md) ·
