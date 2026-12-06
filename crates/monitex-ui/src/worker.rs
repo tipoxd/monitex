@@ -9,10 +9,22 @@ use std::sync::{Arc, Mutex};
 use cpui::Waker;
 use monitex_client::Client;
 use monitex_core::api_types::{
-    ChannelDto, HeartbeatDto, IncidentDto, MonitorDto, SummaryDto, UpdateMonitorRequest,
+    ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest, HeartbeatDto,
+    IncidentDto, MonitorDto, SummaryDto, UpdateMonitorRequest,
 };
 
 use crate::session::Session;
+
+/// A dónde volver después de guardar un formulario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedTarget {
+    /// Panel principal.
+    Dashboard,
+    /// Canales.
+    Channels,
+    /// Quedarse donde está.
+    Stay,
+}
 
 /// Órdenes de la UI al hilo HTTP.
 #[derive(Debug)]
@@ -47,10 +59,63 @@ pub enum Command {
         /// Nuevo estado.
         enabled: bool,
     },
+    /// Editar un monitor.
+    UpdateMonitor {
+        /// Sesión.
+        session: Session,
+        /// Monitor.
+        monitor_id: i64,
+        /// Cambios.
+        request: UpdateMonitorRequest,
+    },
+    /// Borrar un monitor.
+    DeleteMonitor {
+        /// Sesión.
+        session: Session,
+        /// Monitor.
+        monitor_id: i64,
+    },
+    /// Crear un proyecto.
+    CreateProject {
+        /// Sesión.
+        session: Session,
+        /// Nombre.
+        name: String,
+    },
+    /// Crear un monitor.
+    CreateMonitor {
+        /// Sesión.
+        session: Session,
+        /// Configuración.
+        request: CreateMonitorRequest,
+    },
     /// Cargar canales.
     LoadChannels {
         /// Sesión.
         session: Session,
+    },
+    /// Crear un canal.
+    CreateChannel {
+        /// Sesión.
+        session: Session,
+        /// Configuración + secreto.
+        request: CreateChannelRequest,
+    },
+    /// Activar o pausar un canal.
+    SetChannelEnabled {
+        /// Sesión.
+        session: Session,
+        /// Canal.
+        channel_id: i64,
+        /// Nuevo estado.
+        enabled: bool,
+    },
+    /// Borrar un canal.
+    DeleteChannel {
+        /// Sesión.
+        session: Session,
+        /// Canal.
+        channel_id: i64,
     },
     /// Enviar un mensaje de prueba por un canal.
     TestChannel {
@@ -87,7 +152,7 @@ pub enum Event {
         /// Incidentes.
         incidents: Vec<IncidentDto>,
     },
-    /// Monitor actualizado.
+    /// Monitor actualizado (pausa rápida).
     MonitorUpdated(MonitorDto),
     /// Canales cargados.
     Channels(Vec<ChannelDto>),
@@ -97,6 +162,13 @@ pub enum Event {
         ok: bool,
         /// Texto.
         message: String,
+    },
+    /// Operación guardada: mensaje y a dónde volver.
+    Saved {
+        /// Texto.
+        message: String,
+        /// Destino.
+        go: SavedTarget,
     },
     /// Error general.
     Error(String),
@@ -137,8 +209,9 @@ async fn worker_loop(
     waker: Arc<Mutex<Option<Waker>>>,
 ) {
     while let Ok(command) = commands.recv() {
-        let event = execute(command).await;
-        let _ = events.send(event);
+        for event in execute(command).await {
+            let _ = events.send(event);
+        }
         if let Ok(slot) = waker.lock()
             && let Some(waker) = slot.as_ref()
         {
@@ -151,7 +224,7 @@ fn client(session: &Session) -> Client {
     Client::new(&session.server).with_token(&session.token)
 }
 
-async fn execute(command: Command) -> Event {
+async fn execute(command: Command) -> Vec<Event> {
     match command {
         Command::Login {
             server,
@@ -167,18 +240,18 @@ async fn execute(command: Command) -> Event {
                         email: login.user.email,
                     };
                     match client(&session).summary().await {
-                        Ok(summary) => Event::LoggedIn { session, summary },
-                        Err(error) => Event::LoginFailed(format!(
+                        Ok(summary) => vec![Event::LoggedIn { session, summary }],
+                        Err(error) => vec![Event::LoginFailed(format!(
                             "entraste, pero no se pudo cargar el panel: {error}"
-                        )),
+                        ))],
                     }
                 }
-                Err(error) => Event::LoginFailed(format!("no se pudo entrar: {error}")),
+                Err(error) => vec![Event::LoginFailed(format!("no se pudo entrar: {error}"))],
             }
         }
         Command::Refresh { session } => match client(&session).summary().await {
-            Ok(summary) => Event::Summary(summary),
-            Err(error) => Event::Error(format!("no se pudo actualizar: {error}")),
+            Ok(summary) => vec![Event::Summary(summary)],
+            Err(error) => vec![Event::Error(format!("no se pudo actualizar: {error}"))],
         },
         Command::LoadDetail {
             session,
@@ -188,13 +261,15 @@ async fn execute(command: Command) -> Event {
             let checks = api.checks(monitor_id, 60).await;
             let incidents = api.monitor_incidents(monitor_id, 20).await;
             match (checks, incidents) {
-                (Ok(checks), Ok(incidents)) => Event::Detail {
+                (Ok(checks), Ok(incidents)) => vec![Event::Detail {
                     monitor_id,
                     checks,
                     incidents,
-                },
+                }],
                 (Err(error), _) | (_, Err(error)) => {
-                    Event::Error(format!("no se pudo cargar el detalle: {error}"))
+                    vec![Event::Error(format!(
+                        "no se pudo cargar el detalle: {error}"
+                    ))]
                 }
             }
         }
@@ -212,33 +287,145 @@ async fn execute(command: Command) -> Event {
                 retries_up: None,
             };
             match client(&session).update_monitor(monitor_id, &request).await {
-                Ok(monitor) => Event::MonitorUpdated(monitor),
-                Err(error) => Event::Error(format!("no se pudo cambiar el monitor: {error}")),
+                Ok(monitor) => vec![Event::MonitorUpdated(monitor)],
+                Err(error) => vec![Event::Error(format!(
+                    "no se pudo cambiar el monitor: {error}"
+                ))],
+            }
+        }
+        Command::UpdateMonitor {
+            session,
+            monitor_id,
+            request,
+        } => {
+            let api = client(&session);
+            match api.update_monitor(monitor_id, &request).await {
+                Ok(_) => refresh_dashboard(&api, "cambios guardados").await,
+                Err(error) => vec![Event::Error(format!("no se pudo guardar: {error}"))],
+            }
+        }
+        Command::DeleteMonitor {
+            session,
+            monitor_id,
+        } => {
+            let api = client(&session);
+            match api.delete_monitor(monitor_id).await {
+                Ok(()) => refresh_dashboard(&api, "monitor borrado").await,
+                Err(error) => vec![Event::Error(format!("no se pudo borrar: {error}"))],
+            }
+        }
+        Command::CreateProject { session, name } => {
+            let api = client(&session);
+            let request = CreateProjectRequest {
+                name,
+                slug: None,
+                color: None,
+            };
+            match api.create_project(&request).await {
+                Ok(_) => refresh_dashboard(&api, "proyecto creado").await,
+                Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
+            }
+        }
+        Command::CreateMonitor { session, request } => {
+            let api = client(&session);
+            match api.create_monitor(&request).await {
+                Ok(_) => refresh_dashboard(&api, "monitor creado").await,
+                Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
             }
         }
         Command::LoadChannels { session } => match client(&session).channels().await {
-            Ok(channels) => Event::Channels(channels),
-            Err(error) => Event::Error(format!("no se pudieron cargar los canales: {error}")),
+            Ok(channels) => vec![Event::Channels(channels)],
+            Err(error) => vec![Event::Error(format!(
+                "no se pudieron cargar los canales: {error}"
+            ))],
         },
+        Command::CreateChannel { session, request } => {
+            let api = client(&session);
+            match api.create_channel(&request).await {
+                Ok(_) => refresh_channels(&api, "canal creado").await,
+                Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
+            }
+        }
+        Command::SetChannelEnabled {
+            session,
+            channel_id,
+            enabled,
+        } => {
+            let api = client(&session);
+            match api.set_channel_enabled(channel_id, enabled).await {
+                Ok(channel) => {
+                    refresh_channels(
+                        &api,
+                        if channel.enabled {
+                            "canal activado"
+                        } else {
+                            "canal pausado"
+                        },
+                    )
+                    .await
+                }
+                Err(error) => vec![Event::Error(format!("no se pudo cambiar: {error}"))],
+            }
+        }
+        Command::DeleteChannel {
+            session,
+            channel_id,
+        } => {
+            let api = client(&session);
+            match api.delete_channel(channel_id).await {
+                Ok(()) => refresh_channels(&api, "canal borrado").await,
+                Err(error) => vec![Event::Error(format!("no se pudo borrar: {error}"))],
+            }
+        }
         Command::TestChannel {
             session,
             channel_id,
         } => match client(&session).test_channel(channel_id).await {
-            Ok(response) => Event::Feedback {
+            Ok(response) => vec![Event::Feedback {
                 ok: true,
                 message: response.message,
-            },
-            Err(error) => Event::Feedback {
+            }],
+            Err(error) => vec![Event::Feedback {
                 ok: false,
                 message: format!("la prueba falló: {error}"),
-            },
+            }],
         },
         Command::Logout { session } => {
             let _ = client(&session).logout().await;
-            Event::Feedback {
+            vec![Event::Feedback {
                 ok: true,
                 message: "sesión cerrada".to_owned(),
-            }
+            }]
         }
+    }
+}
+
+async fn refresh_dashboard(api: &Client, message: &str) -> Vec<Event> {
+    match api.summary().await {
+        Ok(summary) => vec![
+            Event::Summary(summary),
+            Event::Saved {
+                message: message.to_owned(),
+                go: SavedTarget::Dashboard,
+            },
+        ],
+        Err(error) => vec![Event::Error(format!(
+            "guardado, pero no se pudo recargar: {error}"
+        ))],
+    }
+}
+
+async fn refresh_channels(api: &Client, message: &str) -> Vec<Event> {
+    match api.channels().await {
+        Ok(channels) => vec![
+            Event::Channels(channels),
+            Event::Saved {
+                message: message.to_owned(),
+                go: SavedTarget::Channels,
+            },
+        ],
+        Err(error) => vec![Event::Error(format!(
+            "guardado, pero no se pudo recargar: {error}"
+        ))],
     }
 }

@@ -189,10 +189,25 @@ pub fn sparkline(ui: &mut Ui<'_>, checks: &[HeartbeatDto]) {
         });
 }
 
+/// Acción pedida desde una fila de canal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelRowAction {
+    /// Enviar prueba.
+    Test,
+    /// Activar o pausar.
+    Toggle,
+    /// Borrar (pide confirmación en la pantalla).
+    Delete,
+}
+
 /// Fila resumen de un canal.
-pub fn channel_row(ui: &mut Ui<'_>, channel: &ChannelDto) -> bool {
+pub fn channel_row(
+    ui: &mut Ui<'_>,
+    channel: &ChannelDto,
+    pending_delete: bool,
+) -> Option<ChannelRowAction> {
     let theme = ui.theme();
-    let mut test = false;
+    let mut action = None;
     ui.row()
         .w_fill()
         .p(12)
@@ -232,8 +247,24 @@ pub fn channel_row(ui: &mut Ui<'_>, channel: &ChannelDto) -> bool {
                 ui.badge("pausado").warning();
             }
             if ui.button("Probar").small().clicked() {
-                test = true;
+                action = Some(ChannelRowAction::Test);
+            }
+            let toggle_label = if channel.enabled { "Pausar" } else { "Activar" };
+            if ui.button(toggle_label).small().ghost().clicked() {
+                action = Some(ChannelRowAction::Toggle);
+            }
+            if ui
+                .button(if pending_delete {
+                    "¿Seguro?"
+                } else {
+                    "Borrar"
+                })
+                .small()
+                .danger()
+                .clicked()
+            {
+                action = Some(ChannelRowAction::Delete);
             }
         });
-    test
+    action
 }

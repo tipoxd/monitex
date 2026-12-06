@@ -166,6 +166,9 @@ pub trait Store: Clone + Send + Sync + 'static {
     /// Activa/desactiva un canal.
     async fn set_channel_enabled(&self, id: ChannelId, enabled: bool) -> Result<(), StorageError>;
 
+    /// Borra un canal (y sus asociaciones).
+    async fn delete_channel(&self, id: ChannelId) -> Result<(), StorageError>;
+
     /// Asocia un canal a un monitor (idempotente).
     async fn link_channel(
         &self,

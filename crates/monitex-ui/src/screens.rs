@@ -5,7 +5,9 @@ use monitex_core::BRANDING;
 use monitex_core::api_types::PlanInfoDto;
 
 use crate::format::{clock, latency};
-use crate::widgets::{channel_row, check_row, incident_row, monitor_card, sparkline};
+use crate::widgets::{
+    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, sparkline,
+};
 use crate::{Action, MonitexApp};
 
 impl MonitexApp {
@@ -62,6 +64,10 @@ impl MonitexApp {
         let summary = self.dash.summary.clone();
         let loading = self.dash.loading;
         let banner = self.banner.clone();
+        let has_projects = summary
+            .as_ref()
+            .map(|summary| !summary.projects.is_empty())
+            .unwrap_or(false);
         let (email, server) = self
             .session
             .as_ref()
@@ -87,6 +93,18 @@ impl MonitexApp {
                 if ui.button("Canales").small().clicked() {
                     action = Some(Action::OpenChannels);
                 }
+                if ui.button("+ Proyecto").small().ghost().clicked() {
+                    action = Some(Action::NewProject);
+                }
+                if ui
+                    .button("+ Monitor")
+                    .small()
+                    .primary()
+                    .disabled(!has_projects)
+                    .clicked()
+                {
+                    action = Some(Action::NewMonitor);
+                }
                 if ui.button("Salir").small().ghost().clicked() {
                     action = Some(Action::Logout);
                 }
@@ -109,9 +127,8 @@ impl MonitexApp {
                     ui.text("Monitores").text_sm().muted();
                     ui.scroll().w_fill().max_h(380).gap(8).children(|ui| {
                         if summary.monitors.is_empty() {
-                            ui.empty("Aún no hay monitores").description(
-                                "Crea monitores con la CLI o la API; el formulario llega en F4.1.",
-                            );
+                            ui.empty("Aún no hay monitores")
+                                .description("Usa «+ Monitor» para crear el primero.");
                         }
                         for monitor in &summary.monitors {
                             let project = summary
@@ -127,7 +144,7 @@ impl MonitexApp {
                     });
                     if !summary.incidents.is_empty() {
                         ui.text("Incidentes recientes").text_sm().muted();
-                        ui.scroll().w_fill().max_h(150).gap(6).children(|ui| {
+                        ui.scroll().w_fill().max_h(200).gap(6).children(|ui| {
                             for incident in &summary.incidents {
                                 incident_row(ui, incident);
                             }
@@ -158,6 +175,9 @@ impl MonitexApp {
                 ui.spacer();
                 if ui.button("Actualizar").small().clicked() {
                     action = Some(Action::RefreshDetail);
+                }
+                if ui.button("Editar").small().clicked() {
+                    action = Some(Action::EditMonitor);
                 }
             });
             show_banner(ui, &banner);
@@ -255,40 +275,356 @@ impl MonitexApp {
         let channels = self.channels.channels.clone();
         let loading = self.channels.loading;
         let banner = self.banner.clone();
+        let pending_delete = self.channels.pending_delete;
         let mut action = None;
 
-        ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                if ui.button("← Monitores").small().ghost().clicked() {
-                    action = Some(Action::BackToDashboard);
-                }
-                ui.heading("Canales");
-                ui.spacer();
-                if ui.button("Actualizar").small().clicked() {
-                    action = Some(Action::RefreshChannels);
-                }
-            });
-            show_banner(ui, &banner);
-            if loading {
-                ui.row().gap(8).items_center().children(|ui| {
-                    ui.spinner();
-                    ui.text("cargando…").text_sm().muted();
-                });
-            }
-            ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
-                if channels.is_empty() && !loading {
-                    ui.empty("Sin canales").description(
-                        "Crea canales de Telegram o email con la CLI; el formulario llega en F4.1.",
-                    );
-                }
-                for channel in &channels {
-                    if channel_row(ui, channel) {
-                        action = Some(Action::TestChannel(channel.id));
+        ui.column()
+            .w_fill()
+            .h_fill()
+            .p(24)
+            .gap(12)
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if ui.button("← Monitores").small().ghost().clicked() {
+                        action = Some(Action::BackToDashboard);
                     }
+                    ui.heading("Canales");
+                    ui.spacer();
+                    if ui.button("Actualizar").small().clicked() {
+                        action = Some(Action::RefreshChannels);
+                    }
+                    if ui.button("+ Canal").small().primary().clicked() {
+                        action = Some(Action::NewChannel);
+                    }
+                });
+                show_banner(ui, &banner);
+                if loading {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        ui.spinner();
+                        ui.text("cargando…").text_sm().muted();
+                    });
                 }
+                ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                    if channels.is_empty() && !loading {
+                        ui.empty("Sin canales").description(
+                            "Crea un canal de Telegram o email con «+ Canal» y asígnalo a un monitor al crearlo.",
+                        );
+                    }
+                    for channel in &channels {
+                        match channel_row(ui, channel, pending_delete == Some(channel.id)) {
+                            Some(ChannelRowAction::Test) => {
+                                action = Some(Action::TestChannel(channel.id));
+                            }
+                            Some(ChannelRowAction::Toggle) => {
+                                action = Some(Action::ToggleChannel {
+                                    id: channel.id,
+                                    enabled: !channel.enabled,
+                                });
+                            }
+                            Some(ChannelRowAction::Delete) => {
+                                action = Some(Action::RequestDeleteChannel(channel.id));
+                            }
+                            None => {}
+                        }
+                    }
+                });
             });
-        });
 
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
+
+    pub(crate) fn project_form_ui(&mut self, ui: &mut Ui<'_>) {
+        let error = self.project_form.error.clone();
+        let loading = self.project_form.loading;
+        let banner = self.banner.clone();
+        let mut action = None;
+        {
+            let form = &mut self.project_form;
+            ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
+                ui.row().items_center().gap(8).children(|ui| {
+                    if ui.button("← Monitores").small().ghost().clicked() {
+                        action = Some(Action::BackToDashboard);
+                    }
+                    ui.heading("Nuevo proyecto");
+                });
+                show_banner(ui, &banner);
+                ui.card().w(520).p(20).gap(10).children(|ui| {
+                    ui.text("Nombre").text_sm().muted();
+                    ui.text_input(&mut form.name).placeholder("APIs Laravel");
+                    if let Some(error) = &error {
+                        ui.alert(error).danger();
+                    }
+                    ui.row().gap(8).children(|ui| {
+                        if ui
+                            .button("Crear")
+                            .primary()
+                            .loading(loading)
+                            .disabled(loading)
+                            .clicked()
+                        {
+                            action = Some(Action::SaveProject);
+                        }
+                        if ui.button("Cancelar").ghost().clicked() {
+                            action = Some(Action::BackToDashboard);
+                        }
+                    });
+                });
+            });
+        }
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
+
+    pub(crate) fn monitor_form_ui(&mut self, ui: &mut Ui<'_>) {
+        let projects = self
+            .dash
+            .summary
+            .as_ref()
+            .map(|summary| summary.projects.clone())
+            .unwrap_or_default();
+        let channels = self.channels_cache.clone();
+        let error = self.monitor_form.error.clone();
+        let banner = self.banner.clone();
+        let mut action = None;
+        {
+            let form = &mut self.monitor_form;
+            let editing = form.editing;
+            let loading = form.loading;
+            let pending_delete = form.pending_delete;
+            let project_name = form
+                .project_id
+                .and_then(|id| projects.iter().find(|project| project.id == id))
+                .map(|project| project.name.clone())
+                .unwrap_or_else(|| "—".to_owned());
+
+            ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
+                ui.row().items_center().gap(8).children(|ui| {
+                    if ui.button("← Monitores").small().ghost().clicked() {
+                        action = Some(Action::BackToDashboard);
+                    }
+                    ui.heading(if editing.is_some() {
+                        "Editar monitor"
+                    } else {
+                        "Nuevo monitor"
+                    });
+                    if editing.is_some() {
+                        ui.badge(&project_name);
+                    }
+                });
+                show_banner(ui, &banner);
+                ui.scroll().w_fill().h_fill().children(|ui| {
+                    ui.card().w(880).p(20).gap(10).children(|ui| {
+                        if editing.is_none() {
+                            ui.text("Proyecto").text_sm().muted();
+                            let options: Vec<(Option<i64>, String)> = projects
+                                .iter()
+                                .map(|project| (Some(project.id), project.name.clone()))
+                                .collect();
+                            ui.select(&mut form.project_id, &options);
+                            ui.text("Tipo").text_sm().muted();
+                            ui.select(&mut form.kind, &[(0_usize, "HTTP"), (1_usize, "TCP")]);
+                            ui.text("Target · URL http(s) o host:puerto")
+                                .text_sm()
+                                .muted();
+                            ui.text_input(&mut form.target)
+                                .placeholder("https://api.ejemplo.com/health");
+                            if form.kind == 0 {
+                                ui.text("Método HTTP").text_sm().muted();
+                                ui.select(
+                                    &mut form.method,
+                                    &[(0_usize, "GET"), (1_usize, "HEAD"), (2_usize, "POST")],
+                                );
+                            }
+                        } else {
+                            ui.text(format_args!("Target actual: {}", form.target))
+                                .text_sm()
+                                .muted();
+                            ui.text("Para cambiar target, tipo o método: borra y crea el monitor.")
+                                .text_sm()
+                                .muted();
+                        }
+                        ui.text("Nombre").text_sm().muted();
+                        ui.text_input(&mut form.name).placeholder("api-pagos");
+                        ui.row().gap(16).children(|ui| {
+                            ui.column().gap(4).children(|ui| {
+                                ui.text("Intervalo (s)").text_sm().muted();
+                                ui.number_input(&mut form.interval_s, 30..=86_400).w(130);
+                            });
+                            ui.column().gap(4).children(|ui| {
+                                ui.text("Timeout (ms)").text_sm().muted();
+                                ui.number_input(&mut form.timeout_ms, 1_000..=60_000).w(140);
+                            });
+                            ui.column().gap(4).children(|ui| {
+                                ui.text("Fallos para caída").text_sm().muted();
+                                ui.number_input(&mut form.retries_down, 1..=10).w(110);
+                            });
+                            ui.column().gap(4).children(|ui| {
+                                ui.text("Éxitos para recuperar").text_sm().muted();
+                                ui.number_input(&mut form.retries_up, 1..=10).w(110);
+                            });
+                        });
+                        ui.checkbox(&mut form.enabled, "Monitor activo");
+                        if editing.is_none() && !channels.is_empty() {
+                            ui.text("Canales de alerta").text_sm().muted();
+                            for channel in &channels {
+                                let mut checked = form.channel_ids.contains(&channel.id);
+                                if ui
+                                    .checkbox(
+                                        &mut checked,
+                                        format_args!("{} ({})", channel.name, channel.kind),
+                                    )
+                                    .changed()
+                                {
+                                    if checked {
+                                        form.channel_ids.push(channel.id);
+                                    } else {
+                                        form.channel_ids.retain(|id| *id != channel.id);
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(error) = &error {
+                            ui.alert(error).danger();
+                        }
+                        ui.row().gap(8).children(|ui| {
+                            if ui
+                                .button(if editing.is_some() {
+                                    "Guardar cambios"
+                                } else {
+                                    "Crear monitor"
+                                })
+                                .primary()
+                                .loading(loading)
+                                .disabled(loading)
+                                .clicked()
+                            {
+                                action = Some(Action::SaveMonitor);
+                            }
+                            if ui.button("Cancelar").ghost().clicked() {
+                                action = Some(if editing.is_some() {
+                                    Action::OpenMonitor(form.editing.unwrap_or_default())
+                                } else {
+                                    Action::BackToDashboard
+                                });
+                            }
+                            if editing.is_some() {
+                                ui.spacer();
+                                if ui
+                                    .button(if pending_delete {
+                                        "¿Borrar monitor?"
+                                    } else {
+                                        "Borrar"
+                                    })
+                                    .danger()
+                                    .disabled(loading)
+                                    .clicked()
+                                {
+                                    action = Some(Action::RequestDeleteMonitor);
+                                }
+                            }
+                        });
+                    });
+                });
+            });
+        }
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
+
+    pub(crate) fn channel_form_ui(&mut self, ui: &mut Ui<'_>) {
+        let error = self.channel_form.error.clone();
+        let banner = self.banner.clone();
+        let mut action = None;
+        {
+            let form = &mut self.channel_form;
+            let loading = form.loading;
+            ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
+                ui.row().items_center().gap(8).children(|ui| {
+                    if ui.button("← Canales").small().ghost().clicked() {
+                        action = Some(Action::OpenChannels);
+                    }
+                    ui.heading("Nuevo canal");
+                });
+                show_banner(ui, &banner);
+                ui.scroll().w_fill().h_fill().children(|ui| {
+                    ui.card().w(660).p(20).gap(10).children(|ui| {
+                        ui.text("Tipo").text_sm().muted();
+                        ui.select(
+                            &mut form.kind,
+                            &[(0_usize, "Telegram"), (1_usize, "Email SMTP")],
+                        );
+                        ui.text("Nombre").text_sm().muted();
+                        ui.text_input(&mut form.name)
+                            .placeholder("Telegram alertas");
+                        if form.kind == 0 {
+                            ui.text("chat_id").text_sm().muted();
+                            ui.text_input(&mut form.chat_id)
+                                .placeholder("-1000000000000 o -1001234567890");
+                            ui.text("Token del bot").text_sm().muted();
+                            ui.text_input(&mut form.token)
+                                .placeholder("123456:ABC-DEF...");
+                        } else {
+                            ui.row().gap(12).children(|ui| {
+                                ui.column().w(cpui::Sizing::FILL).gap(4).children(|ui| {
+                                    ui.text("Host SMTP").text_sm().muted();
+                                    ui.text_input(&mut form.host)
+                                        .placeholder("smtp.ejemplo.com");
+                                });
+                                ui.column().gap(4).children(|ui| {
+                                    ui.text("Puerto").text_sm().muted();
+                                    ui.number_input(&mut form.port, 1..=65_535).w(110);
+                                });
+                                ui.column().gap(4).children(|ui| {
+                                    ui.text("TLS").text_sm().muted();
+                                    ui.select(
+                                        &mut form.tls,
+                                        &[
+                                            (0_usize, "STARTTLS (587)"),
+                                            (1_usize, "TLS implícito (465)"),
+                                            (2_usize, "Sin TLS (LAN)"),
+                                        ],
+                                    );
+                                });
+                            });
+                            ui.text("Remitente").text_sm().muted();
+                            ui.text_input(&mut form.from)
+                                .placeholder("Monitex <alertas@ejemplo.com>");
+                            ui.text("Destinatarios (separados por coma)")
+                                .text_sm()
+                                .muted();
+                            ui.text_input(&mut form.to)
+                                .placeholder("yo@ejemplo.com, otro@ejemplo.com");
+                            ui.text("Usuario SMTP").text_sm().muted();
+                            ui.text_input(&mut form.username)
+                                .placeholder("alertas@ejemplo.com");
+                            ui.text("Contraseña SMTP").text_sm().muted();
+                            ui.text_input(&mut form.password).password();
+                        }
+                        if let Some(error) = &error {
+                            ui.alert(error).danger();
+                        }
+                        ui.row().gap(8).children(|ui| {
+                            if ui
+                                .button("Crear canal")
+                                .primary()
+                                .loading(loading)
+                                .disabled(loading)
+                                .clicked()
+                            {
+                                action = Some(Action::SaveChannel);
+                            }
+                            if ui.button("Cancelar").ghost().clicked() {
+                                action = Some(Action::OpenChannels);
+                            }
+                        });
+                    });
+                });
+            });
+        }
         if let Some(action) = action {
             self.handle_action(action);
         }

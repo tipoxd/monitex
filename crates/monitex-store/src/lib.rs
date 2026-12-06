@@ -572,6 +572,18 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    async fn delete_channel(&self, id: ChannelId) -> Result<(), StorageError> {
+        let result = sqlx::query("DELETE FROM channels WHERE id = ?")
+            .bind(id.as_i64())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
     async fn link_channel(
         &self,
         monitor: MonitorId,
