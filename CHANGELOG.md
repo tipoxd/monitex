@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (arrastre táctil, 0.1.11)
+
+- El arrastre de monitores solo se inicia desde el **asa** (icono de puntos) a
+  la izquierda de cada tarjeta. Antes, al hacer scroll en el teléfono se
+  interpretaba como intención de mover el monitor.
+- El asa tiene un área táctil mayor y tooltip; el umbral de arrastre sube a
+  10 px.
+- Versión 0.1.11 / versionCode 13.
+
 ### Mejorado (notas de la release, 0.1.10)
 
 - El diálogo de actualización quita el enlace "Full Changelog" y el markdown

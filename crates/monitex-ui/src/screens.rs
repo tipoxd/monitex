@@ -463,7 +463,7 @@ impl MonitexApp {
                                         if card.open {
                                             action = Some(Action::OpenMonitor(monitor.id));
                                         }
-                                        if card.response.pressed() {
+                                        if card.handle.pressed() {
                                             pressed_monitor = Some((monitor.id, project.id));
                                         }
                                     }
@@ -588,7 +588,7 @@ impl MonitexApp {
                 {
                     let dx = point.0 - drag.start.0;
                     let dy = point.1 - drag.start.1;
-                    if dx * dx + dy * dy > 36.0 {
+                    if dx * dx + dy * dy > 100.0 {
                         drag.active = true;
                     }
                 }

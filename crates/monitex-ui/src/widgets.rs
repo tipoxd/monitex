@@ -125,8 +125,10 @@ pub fn skeleton_detail(ui: &mut Ui<'_>) {
 pub struct MonitorCard {
     /// Se pulsó "Detalle".
     pub open: bool,
-    /// Respuesta del contenedor (para detectar el inicio del arrastre).
+    /// Respuesta del contenedor.
     pub response: Response,
+    /// Asa de arrastre (solo desde aquí se inicia el movimiento).
+    pub handle: Response,
 }
 
 impl std::fmt::Debug for MonitorCard {
@@ -158,6 +160,7 @@ pub fn monitor_card(
     let theme = ui.theme();
     let type_icon = monitor_kind_icon(monitor);
     let background = if selected { theme.muted } else { theme.surface };
+    let mut handle: Option<Response> = None;
     let (open, response) = ui
         .row()
         .w_fill()
@@ -168,6 +171,19 @@ pub fn monitor_card(
         .items_center()
         .children_with_response(|ui| {
             let mut open = false;
+            let (_, drag_response) = ui
+                .row()
+                .w(36)
+                .h(36)
+                .p(8)
+                .rounded(6)
+                .items_center()
+                .justify_center()
+                .children_with_response(|ui| {
+                    ui.icon(IconName::GripVertical);
+                });
+            ui.tooltip(&drag_response, "Mantén y arrastra para mover de proyecto");
+            handle = Some(drag_response);
             status_dot(ui, monitor.last_check.as_ref());
             if let Some(favicon) = favicon {
                 ui.image(favicon).size(20, 20);
@@ -205,7 +221,11 @@ pub fn monitor_card(
             }
             open
         });
-    MonitorCard { open, response }
+    MonitorCard {
+        open,
+        response,
+        handle: handle.unwrap_or(response),
+    }
 }
 
 fn badge_monitor(ui: &mut Ui<'_>, monitor: &MonitorDto) {
