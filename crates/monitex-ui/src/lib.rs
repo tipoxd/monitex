@@ -34,8 +34,9 @@ use std::time::{Duration, Instant};
 
 use cpui::{App, Ui, Waker};
 use monitex_core::api_types::{
-    ChannelDto, CreateChannelRequest, CreateMonitorRequest, HeartbeatDto, IncidentDto, MonitorDto,
-    SummaryDto, UpdateMonitorRequest,
+    ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest, HeartbeatDto,
+    IncidentDto, MonitorDto, SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse,
+    UpdateMonitorRequest,
 };
 
 use session::Session;
@@ -50,6 +51,10 @@ pub enum Screen {
     Dashboard,
     /// Detalle de un monitor.
     Detail,
+    /// Recuperar la contraseña (sin sesión).
+    ForgotPassword,
+    /// Panel de cuenta: cambiar contraseña y 2FA.
+    Account,
     /// Canales de notificación.
     Channels,
     /// Formulario de proyecto.
@@ -107,6 +112,28 @@ pub(crate) enum Action {
     ConfirmPendingMove,
     /// Cancelar el movimiento pendiente.
     CancelPendingMove,
+    /// Abrir la recuperación de contraseña.
+    OpenForgot,
+    /// Pedir el código de recuperación.
+    SubmitForgot,
+    /// Restablecer la contraseña con el código.
+    SubmitForgotReset,
+    /// Volver al login.
+    BackToLogin,
+    /// Abrir el panel de cuenta.
+    OpenAccount,
+    /// Recargar el estado de seguridad.
+    RefreshSecurity,
+    /// Pedir código para cambiar la contraseña.
+    RequestChangeCode,
+    /// Cambiar la contraseña.
+    SubmitChangePassword,
+    /// Generar secreto 2FA.
+    StartTwoFactorSetup,
+    /// Activar 2FA con el código.
+    EnableTwoFactor,
+    /// Desactivar 2FA.
+    DisableTwoFactor,
     /// Confirmar el borrado del proyecto pendiente.
     ConfirmDeleteProject,
     Logout,
@@ -156,6 +183,51 @@ impl Default for LoginState {
 pub(crate) struct DashboardState {
     pub summary: Option<SummaryDto>,
     pub loading: bool,
+}
+
+/// Estado del formulario de recuperación de contraseña.
+#[derive(Debug, Default)]
+pub(crate) struct ForgotState {
+    pub server: String,
+    pub email: String,
+    pub code: String,
+    pub new_password: String,
+    pub method: Option<String>,
+    pub message: Option<String>,
+    pub error: Option<String>,
+    pub loading: bool,
+}
+
+/// Estado del panel de cuenta (seguridad).
+#[derive(Debug)]
+pub(crate) struct AccountState {
+    pub loading: bool,
+    pub info: Option<SecurityInfoResponse>,
+    pub current_password: String,
+    pub method: String,
+    pub code: String,
+    pub new_password: String,
+    pub setup: Option<TwoFactorSetupResponse>,
+    pub setup_code: String,
+    pub disable_password: String,
+    pub disable_code: String,
+}
+
+impl Default for AccountState {
+    fn default() -> Self {
+        Self {
+            loading: false,
+            info: None,
+            current_password: String::new(),
+            method: "email".to_owned(),
+            code: String::new(),
+            new_password: String::new(),
+            setup: None,
+            setup_code: String::new(),
+            disable_password: String::new(),
+            disable_code: String::new(),
+        }
+    }
 }
 
 /// Estado del detalle de monitor.
@@ -326,6 +398,8 @@ pub struct MonitexApp {
     pub(crate) screen: Screen,
     pub(crate) session: Option<Session>,
     pub(crate) login: LoginState,
+    pub(crate) forgot: ForgotState,
+    pub(crate) account: AccountState,
     pub(crate) dash: DashboardState,
     pub(crate) detail: DetailState,
     pub(crate) channels: ChannelsState,
@@ -373,6 +447,8 @@ impl MonitexApp {
             screen: Screen::Login,
             session: None,
             login: LoginState::default(),
+            forgot: ForgotState::default(),
+            account: AccountState::default(),
             dash: DashboardState::default(),
             detail: DetailState::default(),
             channels: ChannelsState::default(),
@@ -541,6 +617,13 @@ impl MonitexApp {
                 self.channels.loading = false;
             }
             Event::Feedback { ok, message } => {
+                if ok
+                    && self.screen == Screen::Account
+                    && let Some(session) = self.session()
+                {
+                    self.account.loading = true;
+                    self.send(Command::LoadSecurity { session });
+                }
                 self.banner = Some((message, ok));
             }
             Event::Saved { message, go } => {
@@ -591,6 +674,38 @@ impl MonitexApp {
                 }
                 self.banner = Some((message, false));
             }
+            Event::ForgotPassword(response) => {
+                self.forgot.loading = false;
+                self.forgot.method = Some(response.method);
+                self.forgot.message = Some(response.message);
+            }
+            Event::PasswordReset(message) => {
+                self.forgot = ForgotState::default();
+                self.screen = Screen::Login;
+                self.login.password.clear();
+                self.login.loading = false;
+                self.login.error = Some(message);
+            }
+            Event::PasswordChanged(message) => {
+                self.session = None;
+                self.screen = Screen::Login;
+                self.login.password.clear();
+                self.login.loading = false;
+                self.login.error = Some(message);
+                self.account = AccountState::default();
+                self.dash = DashboardState::default();
+                self.icons.clear();
+                self.icons_loading.clear();
+                self.banner = None;
+            }
+            Event::SecurityInfo(info) => {
+                self.account.loading = false;
+                self.account.info = Some(info);
+            }
+            Event::TwoFactorSetup(setup) => {
+                self.account.loading = false;
+                self.account.setup = Some(setup);
+            }
             Event::LoginFailed(message) => {
                 self.login.loading = false;
                 self.login.error = Some(message);
@@ -628,6 +743,8 @@ impl MonitexApp {
             "new-monitor" => self.handle_action(Action::NewMonitor),
             "new-channel" => self.handle_action(Action::NewChannel),
             "new-project" => self.handle_action(Action::NewProject),
+            "account" => self.handle_action(Action::OpenAccount),
+            "forgot" => self.handle_action(Action::OpenForgot),
             _ => {}
         }
     }
@@ -976,6 +1093,125 @@ impl MonitexApp {
                     project_id: pending.project_id,
                 });
             }
+            Action::OpenForgot => {
+                self.forgot = ForgotState {
+                    server: self.login.server.clone(),
+                    email: self.login.email.clone(),
+                    ..ForgotState::default()
+                };
+                self.screen = Screen::ForgotPassword;
+            }
+            Action::SubmitForgot => {
+                let email = self.forgot.email.trim().to_owned();
+                if email.is_empty() || self.forgot.server.trim().is_empty() {
+                    self.forgot.error = Some("indica tu email y el servidor".to_owned());
+                    return;
+                }
+                self.forgot.loading = true;
+                self.forgot.error = None;
+                self.forgot.message = None;
+                self.send(Command::ForgotPassword {
+                    server: self.forgot.server.trim().trim_end_matches('/').to_owned(),
+                    email,
+                });
+            }
+            Action::SubmitForgotReset => {
+                let email = self.forgot.email.trim().to_owned();
+                let code = self.forgot.code.trim().to_owned();
+                let password = self.forgot.new_password.clone();
+                if email.is_empty() || code.is_empty() || password.is_empty() {
+                    self.forgot.error = Some("completa email, código y contraseña".to_owned());
+                    return;
+                }
+                self.forgot.loading = true;
+                self.forgot.error = None;
+                self.send(Command::ResetPassword {
+                    server: self.forgot.server.trim().trim_end_matches('/').to_owned(),
+                    email,
+                    code,
+                    new_password: password,
+                });
+            }
+            Action::BackToLogin => {
+                self.screen = Screen::Login;
+                self.forgot = ForgotState::default();
+                self.login.loading = false;
+            }
+            Action::OpenAccount => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.screen = Screen::Account;
+                self.account = AccountState {
+                    loading: true,
+                    ..AccountState::default()
+                };
+                self.banner = None;
+                self.send(Command::LoadSecurity { session });
+            }
+            Action::RefreshSecurity => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.account.loading = true;
+                self.send(Command::LoadSecurity { session });
+            }
+            Action::RequestChangeCode => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.account.loading = true;
+                let method = self.account.method.clone();
+                self.send(Command::RequestChangeCode { session, method });
+            }
+            Action::SubmitChangePassword => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                let request = ChangePasswordRequest {
+                    current_password: self.account.current_password.clone(),
+                    method: self.account.method.clone(),
+                    code: self.account.code.trim().to_owned(),
+                    new_password: self.account.new_password.clone(),
+                };
+                if request.current_password.is_empty()
+                    || request.code.is_empty()
+                    || request.new_password.is_empty()
+                {
+                    self.banner = Some(("completa todos los campos".to_owned(), false));
+                    return;
+                }
+                self.account.loading = true;
+                self.send(Command::ChangePassword { session, request });
+            }
+            Action::StartTwoFactorSetup => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.account.loading = true;
+                self.send(Command::TwoFactorSetup { session });
+            }
+            Action::EnableTwoFactor => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                let code = self.account.setup_code.trim().to_owned();
+                if code.is_empty() {
+                    self.banner = Some(("introduce el código de la app".to_owned(), false));
+                    return;
+                }
+                self.send(Command::TwoFactorEnable { session, code });
+            }
+            Action::DisableTwoFactor => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.send(Command::TwoFactorDisable {
+                    session,
+                    password: self.account.disable_password.clone(),
+                    code: self.account.disable_code.trim().to_owned(),
+                });
+            }
             Action::Logout => {
                 if let Some(session) = self.session.take() {
                     self.send(Command::Logout { session });
@@ -1067,6 +1303,8 @@ impl App for MonitexApp {
 
         match self.screen {
             Screen::Login => self.login_ui(ui),
+            Screen::ForgotPassword => self.forgot_password_ui(ui),
+            Screen::Account => self.account_ui(ui),
             Screen::Dashboard => self.dashboard_ui(ui),
             Screen::Detail => self.detail_ui(ui),
             Screen::Channels => self.channels_ui(ui),

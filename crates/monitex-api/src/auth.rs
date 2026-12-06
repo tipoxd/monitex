@@ -8,11 +8,13 @@ use axum::http::HeaderMap;
 use axum::middleware::Next;
 use axum::response::Response;
 use base64::Engine as _;
+use hmac::{Hmac, Mac};
 use monitex_core::Store;
 use monitex_core::account::Account;
 use monitex_core::time::unix_ms;
 use monitex_core::user::User;
 use rand::RngCore;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use crate::AppState;
@@ -30,6 +32,77 @@ pub struct AuthCtx {
     pub account: Account,
     /// Hash del token usado (para el logout).
     pub token_hash: String,
+}
+
+/// Código numérico de 6 dígitos para email (o recuperación).
+pub fn random_code() -> String {
+    format!("{:06}", rand::random::<u32>() % 1_000_000)
+}
+
+/// Secreto TOTP nuevo (20 bytes aleatorios en base32).
+pub fn new_totp_secret() -> String {
+    let mut bytes = [0_u8; 20];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    data_encoding::BASE32_NOPAD.encode(&bytes)
+}
+
+/// URI `otpauth://` para añadir la cuenta a una app de autenticación.
+pub fn totp_uri(account: &str, secret: &str) -> String {
+    format!(
+        "otpauth://totp/Monitex:{account}?secret={secret}&issuer=Monitex&algorithm=SHA1&digits=6&period=30"
+    )
+}
+
+/// Código TOTP para un instante concreto (segundos Unix).
+fn totp_at(secret: &str, unix_seconds: u64) -> Option<String> {
+    let key = data_encoding::BASE32_NOPAD
+        .decode(secret.trim().to_ascii_uppercase().as_bytes())
+        .ok()?;
+    let counter = unix_seconds / 30;
+    let mut mac = Hmac::<Sha1>::new_from_slice(&key).ok()?;
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = usize::from(digest[19] & 0x0f);
+    let code = u32::from_be_bytes([
+        digest[offset],
+        digest[offset + 1],
+        digest[offset + 2],
+        digest[offset + 3],
+    ]) & 0x7fff_ffff;
+    Some(format!("{:06}", code % 1_000_000))
+}
+
+/// Código TOTP actual (para pruebas/CLI).
+pub fn totp_now(secret: &str) -> Option<String> {
+    totp_at(secret, (unix_ms() / 1000) as u64)
+}
+
+/// Verifica un código TOTP admitiendo ±1 paso de 30 s (RFC 6238).
+pub fn verify_totp(secret: &str, code: &str) -> bool {
+    let code = code.trim();
+    if code.len() != 6 || !code.chars().all(|character| character.is_ascii_digit()) {
+        return false;
+    }
+    let now = (unix_ms() / 1000) as u64;
+    (-1_i64..=1).any(|step| {
+        let instant = now.saturating_add_signed(step * 30);
+        totp_at(secret, instant)
+            .as_deref()
+            .is_some_and(|generated| generated == code)
+    })
+}
+
+/// Valida la fortaleza mínima de una contraseña nueva.
+///
+/// # Errores
+/// Devuelve [`ApiError::Validation`] si es demasiado corta.
+pub fn validate_password(password: &str) -> Result<(), ApiError> {
+    if password.chars().count() < 8 {
+        return Err(ApiError::Validation(
+            "la contraseña debe tener al menos 8 caracteres".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Hashea una contraseña con argon2id.

@@ -7,13 +7,16 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use monitex_core::api_types::{
-    AccountDto, ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest,
+    AccountDto, ChangePasswordCodeRequest, ChangePasswordRequest, ChannelDto, CreateChannelRequest,
+    CreateMonitorRequest, CreateProjectRequest, ForgotPasswordRequest, ForgotPasswordResponse,
     HealthResponse, HeartbeatDto, IncidentDto, LinkChannelRequest, LoginRequest, LoginResponse,
-    MeResponse, MonitorDto, OkResponse, PlanDto, PlanInfoDto, ProjectDto, SummaryDto,
-    UpdateChannelRequest, UpdateMonitorRequest, UsageDto, UserDto, incident_dto,
+    MeResponse, MonitorDto, OkResponse, PlanDto, PlanInfoDto, ProjectDto, ResetPasswordRequest,
+    SecurityInfoResponse, SummaryDto, TwoFactorCodeRequest, TwoFactorDisableRequest,
+    TwoFactorSetupResponse, UpdateChannelRequest, UpdateMonitorRequest, UsageDto, UserDto,
+    incident_dto,
 };
-use monitex_core::channel::{Channel, ChannelSecret, NewChannel};
-use monitex_core::ids::{ChannelId, MonitorId, ProjectId};
+use monitex_core::channel::{Channel, ChannelConfig, ChannelKind, ChannelSecret, NewChannel};
+use monitex_core::ids::{AccountId, ChannelId, MonitorId, ProjectId};
 use monitex_core::incident::IncidentSummary;
 use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
 use monitex_core::project::NewProject;
@@ -21,8 +24,12 @@ use monitex_core::time::unix_ms;
 use monitex_core::{Account, BRANDING, MonitorFilter, Store, VERSION, render_test, slugify};
 
 use crate::AppState;
-use crate::auth::{AuthCtx, SESSION_DAYS, generate_token, hash_token, verify_password};
+use crate::auth::{
+    AuthCtx, SESSION_DAYS, generate_token, hash_password, hash_token, new_totp_secret, random_code,
+    totp_uri, validate_password, verify_password, verify_totp,
+};
 use crate::error::ApiError;
+use monitex_notify::EmailNotifier;
 
 type JsonResult<T> = Result<Json<T>, ApiError>;
 
@@ -669,4 +676,369 @@ fn new_monitor_from(monitor: &Monitor) -> NewMonitor {
         retries_up: monitor.retries_up,
         enabled: monitor.enabled,
     }
+}
+
+// --- Seguridad de la cuenta -------------------------------------------------
+
+/// Envía un código de seguridad al email del propio usuario usando el primer
+/// canal de email activo de la cuenta como servidor SMTP.
+async fn send_auth_email(
+    state: &AppState,
+    account: AccountId,
+    user_email: &str,
+    subject: &str,
+    code: &str,
+) -> Result<(), ApiError> {
+    let channels = state.store.list_channels(account).await?;
+    let channel = channels
+        .into_iter()
+        .find(|channel| channel.enabled && channel.kind() == ChannelKind::Email)
+        .ok_or_else(|| {
+            ApiError::Validation(
+                "no hay un canal de email activo; créalo en Canales para recibir códigos"
+                    .to_owned(),
+            )
+        })?;
+    let ChannelConfig::Email {
+        host,
+        port,
+        tls,
+        from,
+        username,
+        ..
+    } = channel.config.clone()
+    else {
+        return Err(ApiError::Validation("canal de email inválido".to_owned()));
+    };
+    let secret_enc = state
+        .store
+        .channel_secret(channel.id)
+        .await?
+        .ok_or_else(|| ApiError::Validation("el canal de email no tiene contraseña".to_owned()))?;
+    let plaintext = state.cipher.decrypt(&secret_enc)?;
+    let secret: ChannelSecret = serde_json::from_slice(&plaintext)
+        .map_err(|error| ApiError::internal(format!("secreto de canal corrupto: {error}")))?;
+    let ChannelSecret::Email { password } = secret else {
+        return Err(ApiError::Validation("secreto de canal inválido".to_owned()));
+    };
+    // El código va SIEMPRE al email del usuario, no a los destinatarios de alertas.
+    let notifier = EmailNotifier::new(
+        host,
+        port,
+        tls,
+        from,
+        vec![user_email.to_owned()],
+        username,
+        password,
+    );
+    let body = format!(
+        "Tu código de seguridad de Monitex es: {code}\n\nCaduca en 15 minutos. Si no lo pediste, ignora este correo."
+    );
+    notifier
+        .send_text(subject, &body)
+        .await
+        .map_err(|error| ApiError::BadGateway(format!("no se pudo enviar el correo: {error}")))
+}
+
+/// Secreto TOTP descifrado si el 2FA está activo.
+async fn enabled_totp_secret(state: &AppState, user_id: i64) -> Result<Option<String>, ApiError> {
+    let Some((secret_enc, enabled)) = state.store.user_totp(user_id).await? else {
+        return Ok(None);
+    };
+    if !enabled {
+        return Ok(None);
+    }
+    let plaintext = state.cipher.decrypt(&secret_enc)?;
+    let secret = String::from_utf8(plaintext)
+        .map_err(|error| ApiError::internal(format!("secreto 2FA corrupto: {error}")))?;
+    Ok(Some(secret))
+}
+
+fn bad_code() -> ApiError {
+    ApiError::Validation("código inválido o vencido".to_owned())
+}
+
+/// Comprueba el código de email pendiente (hash, expiración e intentos).
+async fn check_email_code(
+    state: &AppState,
+    user_id: i64,
+    purpose: &str,
+    code: &str,
+) -> Result<(), ApiError> {
+    let Some(stored) = state.store.auth_code(user_id, purpose).await? else {
+        return Err(bad_code());
+    };
+    if stored.expires_at < unix_ms() || stored.attempts >= 5 {
+        state.store.delete_auth_codes(user_id).await?;
+        return Err(bad_code());
+    }
+    if hash_token(code.trim()) != stored.code_hash {
+        state.store.bump_auth_code_attempts(stored.id).await?;
+        return Err(bad_code());
+    }
+    Ok(())
+}
+
+/// `POST /api/v1/auth/forgot-password`.
+///
+/// Si el usuario tiene 2FA activo responde `totp` (no envía correo); si no,
+/// genera un código de 6 dígitos y lo envía al email del usuario.
+///
+/// # Errores
+/// 429 si se piden demasiados códigos; no revela si el correo existe.
+pub async fn forgot_password(
+    State(state): State<AppState>,
+    Json(request): Json<ForgotPasswordRequest>,
+) -> JsonResult<ForgotPasswordResponse> {
+    let email = request.email.trim().to_ascii_lowercase();
+    if email.is_empty() {
+        return Err(ApiError::Validation("indica tu email".to_owned()));
+    }
+    if let Err(retry_after_s) = state.code_limiter.allow(&format!("forgot:{email}")) {
+        return Err(ApiError::TooManyRequests { retry_after_s });
+    }
+    let Some(user) = state.store.user_by_email(&email).await? else {
+        // Respuesta genérica para no filtrar qué correos existen.
+        return Ok(Json(ForgotPasswordResponse {
+            method: "email".to_owned(),
+            message: "Si el correo existe, te enviamos un código.".to_owned(),
+        }));
+    };
+    if enabled_totp_secret(&state, user.id).await?.is_some() {
+        return Ok(Json(ForgotPasswordResponse {
+            method: "totp".to_owned(),
+            message: "Introduce el código de tu app de autenticación.".to_owned(),
+        }));
+    }
+    let code = random_code();
+    let now = unix_ms();
+    state
+        .store
+        .replace_auth_code(user.id, "reset", &hash_token(&code), now + 15 * 60_000, now)
+        .await?;
+    send_auth_email(
+        &state,
+        user.account_id,
+        &user.email,
+        "Código para recuperar tu contraseña de Monitex",
+        &code,
+    )
+    .await?;
+    Ok(Json(ForgotPasswordResponse {
+        method: "email".to_owned(),
+        message: "Te enviamos un código al correo. Caduca en 15 minutos.".to_owned(),
+    }))
+}
+
+/// `POST /api/v1/auth/reset-password`.
+///
+/// # Errores
+/// 400 si el código/2FA no vale o la contraseña es corta.
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Json(request): Json<ResetPasswordRequest>,
+) -> JsonResult<OkResponse> {
+    validate_password(&request.new_password)?;
+    let email = request.email.trim().to_ascii_lowercase();
+    let Some(user) = state.store.user_by_email(&email).await? else {
+        return Err(bad_code());
+    };
+    if let Some(secret) = enabled_totp_secret(&state, user.id).await? {
+        if !verify_totp(&secret, &request.code) {
+            return Err(bad_code());
+        }
+    } else {
+        check_email_code(&state, user.id, "reset", &request.code).await?;
+    }
+    let hash = hash_password(&request.new_password)?;
+    state.store.set_user_password(&user.email, &hash).await?;
+    state.store.delete_auth_codes(user.id).await?;
+    state.store.delete_user_sessions(user.id).await?;
+    Ok(Json(OkResponse {
+        message: "contraseña actualizada; vuelve a entrar".to_owned(),
+    }))
+}
+
+/// `GET /api/v1/auth/security` (usuario autenticado).
+pub async fn security_info(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> JsonResult<SecurityInfoResponse> {
+    let enabled = enabled_totp_secret(&state, ctx.user.id).await?.is_some();
+    Ok(Json(SecurityInfoResponse {
+        email: ctx.user.email,
+        two_factor_enabled: enabled,
+    }))
+}
+
+/// `POST /api/v1/auth/change-password/code` (usuario autenticado).
+pub async fn change_password_code(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(request): Json<ChangePasswordCodeRequest>,
+) -> JsonResult<OkResponse> {
+    match request.method.as_str() {
+        "totp" => {
+            if enabled_totp_secret(&state, ctx.user.id).await?.is_none() {
+                return Err(ApiError::Validation(
+                    "2FA no está activo; elige el código por email".to_owned(),
+                ));
+            }
+            Ok(Json(OkResponse {
+                message: "introduce el código de tu app de autenticación".to_owned(),
+            }))
+        }
+        "email" => {
+            if let Err(retry_after_s) = state.code_limiter.allow(&format!("change:{}", ctx.user.id))
+            {
+                return Err(ApiError::TooManyRequests { retry_after_s });
+            }
+            let code = random_code();
+            let now = unix_ms();
+            state
+                .store
+                .replace_auth_code(
+                    ctx.user.id,
+                    "change",
+                    &hash_token(&code),
+                    now + 15 * 60_000,
+                    now,
+                )
+                .await?;
+            send_auth_email(
+                &state,
+                ctx.account.id,
+                &ctx.user.email,
+                "Código para cambiar tu contraseña de Monitex",
+                &code,
+            )
+            .await?;
+            Ok(Json(OkResponse {
+                message: "te enviamos un código al correo".to_owned(),
+            }))
+        }
+        _ => Err(ApiError::Validation("método inválido".to_owned())),
+    }
+}
+
+/// `POST /api/v1/auth/change-password` (usuario autenticado).
+///
+/// Invalida todas las sesiones: hay que volver a entrar.
+pub async fn change_password(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(request): Json<ChangePasswordRequest>,
+) -> JsonResult<OkResponse> {
+    validate_password(&request.new_password)?;
+    let Some((_user, password_hash)) = state.store.user_credentials(&ctx.user.email).await? else {
+        return Err(ApiError::unauthorized());
+    };
+    if !verify_password(&request.current_password, &password_hash) {
+        return Err(ApiError::Validation(
+            "la contraseña actual no es correcta".to_owned(),
+        ));
+    }
+    match request.method.as_str() {
+        "totp" => {
+            let Some(secret) = enabled_totp_secret(&state, ctx.user.id).await? else {
+                return Err(ApiError::Validation(
+                    "2FA no está activo; elige el código por email".to_owned(),
+                ));
+            };
+            if !verify_totp(&secret, &request.code) {
+                return Err(bad_code());
+            }
+        }
+        "email" => {
+            check_email_code(&state, ctx.user.id, "change", &request.code).await?;
+        }
+        _ => return Err(ApiError::Validation("método inválido".to_owned())),
+    }
+    let hash = hash_password(&request.new_password)?;
+    state
+        .store
+        .set_user_password(&ctx.user.email, &hash)
+        .await?;
+    state.store.delete_auth_codes(ctx.user.id).await?;
+    state.store.delete_user_sessions(ctx.user.id).await?;
+    Ok(Json(OkResponse {
+        message: "contraseña cambiada; vuelve a entrar".to_owned(),
+    }))
+}
+
+/// `POST /api/v1/auth/2fa/setup` (usuario autenticado).
+///
+/// Genera el secreto y lo guarda desactivado hasta confirmar un código.
+pub async fn two_factor_setup(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> JsonResult<TwoFactorSetupResponse> {
+    if enabled_totp_secret(&state, ctx.user.id).await?.is_some() {
+        return Err(ApiError::Validation(
+            "2FA ya está activo; desactívalo antes de configurarlo de nuevo".to_owned(),
+        ));
+    }
+    let secret = new_totp_secret();
+    let encrypted = state.cipher.encrypt(secret.as_bytes())?;
+    state
+        .store
+        .set_user_totp(ctx.user.id, Some(&encrypted), false)
+        .await?;
+    Ok(Json(TwoFactorSetupResponse {
+        otpauth_uri: totp_uri(&ctx.user.email, &secret),
+        secret,
+    }))
+}
+
+/// `POST /api/v1/auth/2fa/enable` (usuario autenticado).
+pub async fn two_factor_enable(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(request): Json<TwoFactorCodeRequest>,
+) -> JsonResult<OkResponse> {
+    let Some((secret_enc, enabled)) = state.store.user_totp(ctx.user.id).await? else {
+        return Err(ApiError::Validation("primero configura el 2FA".to_owned()));
+    };
+    if enabled {
+        return Err(ApiError::Validation("2FA ya está activo".to_owned()));
+    }
+    let plaintext = state.cipher.decrypt(&secret_enc)?;
+    let secret = String::from_utf8(plaintext)
+        .map_err(|error| ApiError::internal(format!("secreto 2FA corrupto: {error}")))?;
+    if !verify_totp(&secret, &request.code) {
+        return Err(bad_code());
+    }
+    state
+        .store
+        .set_user_totp(ctx.user.id, Some(&secret_enc), true)
+        .await?;
+    Ok(Json(OkResponse {
+        message: "2FA activado".to_owned(),
+    }))
+}
+
+/// `POST /api/v1/auth/2fa/disable` (usuario autenticado).
+pub async fn two_factor_disable(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(request): Json<TwoFactorDisableRequest>,
+) -> JsonResult<OkResponse> {
+    let Some((_user, password_hash)) = state.store.user_credentials(&ctx.user.email).await? else {
+        return Err(ApiError::unauthorized());
+    };
+    if !verify_password(&request.password, &password_hash) {
+        return Err(ApiError::Validation(
+            "la contraseña no es correcta".to_owned(),
+        ));
+    }
+    let Some(secret) = enabled_totp_secret(&state, ctx.user.id).await? else {
+        return Err(ApiError::Validation("2FA no está activo".to_owned()));
+    };
+    if !verify_totp(&secret, &request.code) {
+        return Err(bad_code());
+    }
+    state.store.set_user_totp(ctx.user.id, None, false).await?;
+    Ok(Json(OkResponse {
+        message: "2FA desactivado".to_owned(),
+    }))
 }

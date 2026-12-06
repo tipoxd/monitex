@@ -14,6 +14,7 @@ use crate::{Action, DragState, MonitexApp, PendingMove, PendingProjectDelete, Se
 impl MonitexApp {
     pub(crate) fn login_ui(&mut self, ui: &mut Ui<'_>) {
         let mut submit = false;
+        let mut forgot_clicked = false;
         let error = self.login.error.clone();
         let loading = self.login.loading;
         let window = ui.available_width();
@@ -80,6 +81,14 @@ impl MonitexApp {
                             {
                                 submit = true;
                             }
+                            if ui
+                                .button("¿Olvidaste tu contraseña?")
+                                .ghost()
+                                .w_fill()
+                                .clicked()
+                            {
+                                forgot_clicked = true;
+                            }
                             if cfg!(target_os = "android") {
                                 ui.text("En este dispositivo hay que iniciar sesión cada vez.")
                                     .text_sm()
@@ -96,6 +105,9 @@ impl MonitexApp {
         }
         if submit && !loading {
             self.handle_action(Action::SubmitLogin);
+        }
+        if forgot_clicked {
+            self.handle_action(Action::OpenForgot);
         }
     }
 
@@ -188,6 +200,15 @@ impl MonitexApp {
                         .clicked()
                     {
                         action = Some(Action::NewMonitor);
+                    }
+                    if ui
+                        .button("Cuenta")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Settings)
+                        .clicked()
+                    {
+                        action = Some(Action::OpenAccount);
                     }
                     if ui
                         .button("Salir")
@@ -1273,4 +1294,275 @@ fn rect_contains(rect: cpui::Rect, point: (f32, f32)) -> bool {
         && point.0 <= rect.x + rect.w
         && point.1 >= rect.y
         && point.1 <= rect.y + rect.h
+}
+
+impl MonitexApp {
+    /// Pantalla de recuperación de contraseña (sin sesión).
+    pub(crate) fn forgot_password_ui(&mut self, ui: &mut Ui<'_>) {
+        let window = ui.available_width();
+        let narrow = window < 620.0;
+        let pad = if narrow { 14 } else { 32 };
+        let width = (window - pad as f32 * 2.0).clamp(280.0, 440.0);
+        let mut action = None;
+        {
+            let forgot = &mut self.forgot;
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .p(pad)
+                .justify_center()
+                .items_center()
+                .children(|ui| {
+                    ui.card()
+                        .w(width)
+                        .p(if narrow { 16 } else { 24 })
+                        .gap(10)
+                        .children(|ui| {
+                            ui.row().items_center().gap(8).children(|ui| {
+                                ui.icon(IconName::Power);
+                                ui.heading("Recuperar contraseña");
+                            });
+                            ui.text("Te enviamos un código por email o usamos tu 2FA.")
+                                .text_sm()
+                                .muted();
+                            ui.text("Servidor").text_sm().muted();
+                            ui.text_input(&mut forgot.server)
+                                .placeholder("http://IP-DEL-SERVIDOR:8787");
+                            ui.text("Email").text_sm().muted();
+                            ui.text_input(&mut forgot.email)
+                                .placeholder("yo@ejemplo.com");
+                            if let Some(message) = &forgot.message {
+                                ui.alert(message).primary();
+                            }
+                            if let Some(error) = &forgot.error {
+                                ui.alert(error).danger();
+                            }
+                            if forgot.method.is_none() {
+                                if ui
+                                    .button("Enviar código")
+                                    .primary()
+                                    .w_fill()
+                                    .icon(IconName::Send)
+                                    .loading(forgot.loading)
+                                    .disabled(forgot.loading)
+                                    .clicked()
+                                {
+                                    action = Some(Action::SubmitForgot);
+                                }
+                            } else {
+                                ui.text("Código (email o app 2FA)").text_sm().muted();
+                                ui.text_input(&mut forgot.code).placeholder("123456");
+                                ui.text("Contraseña nueva").text_sm().muted();
+                                ui.text_input(&mut forgot.new_password).password();
+                                if ui
+                                    .button("Cambiar contraseña")
+                                    .primary()
+                                    .w_fill()
+                                    .icon(IconName::Check)
+                                    .loading(forgot.loading)
+                                    .disabled(forgot.loading)
+                                    .clicked()
+                                {
+                                    action = Some(Action::SubmitForgotReset);
+                                }
+                            }
+                            if ui
+                                .button("Volver al login")
+                                .ghost()
+                                .w_fill()
+                                .icon(IconName::ArrowLeft)
+                                .clicked()
+                            {
+                                action = Some(Action::BackToLogin);
+                            }
+                        });
+                });
+        }
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
+
+    /// Panel de cuenta: cambiar contraseña y 2FA.
+    pub(crate) fn account_ui(&mut self, ui: &mut Ui<'_>) {
+        let window = ui.available_width();
+        let narrow = window < 620.0;
+        let pad = if narrow { 14 } else { 24 };
+        let width = (window - pad as f32 * 2.0).clamp(280.0, 560.0);
+        let banner = self.banner.clone();
+        let info = self.account.info.clone();
+        let loading = self.account.loading;
+        let mut action = None;
+        {
+            let account = &mut self.account;
+            ui.column().w_fill().h_fill().p(pad).gap(10).children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if ui
+                        .button("Panel")
+                        .small()
+                        .ghost()
+                        .icon_only()
+                        .icon(IconName::ArrowLeft)
+                        .tooltip("Volver al panel")
+                        .clicked()
+                    {
+                        action = Some(Action::BackToDashboard);
+                    }
+                    ui.icon(IconName::Settings);
+                    ui.heading("Cuenta");
+                    ui.spacer();
+                    if ui
+                        .button("Actualizar")
+                        .small()
+                        .icon_only()
+                        .icon(IconName::Refresh)
+                        .tooltip("Recargar seguridad")
+                        .clicked()
+                    {
+                        action = Some(Action::RefreshSecurity);
+                    }
+                });
+                show_banner(ui, &banner);
+                ui.scroll().w_fill().h_fill().children(|ui| {
+                    ui.card().w(width).p(16).gap(6).children(|ui| {
+                        ui.text("Cuenta").text_sm().muted();
+                        if let Some(info) = &info {
+                            ui.text(&info.email);
+                            if info.two_factor_enabled {
+                                ui.badge("2FA activo").success();
+                            } else {
+                                ui.badge("sin 2FA").warning();
+                            }
+                        } else {
+                            ui.row().gap(8).items_center().children(|ui| {
+                                ui.spinner();
+                                ui.text("cargando…").text_sm().muted();
+                            });
+                        }
+                    });
+
+                    ui.card().w(width).p(16).gap(8).children(|ui| {
+                        ui.text("Cambiar contraseña").text_sm().muted();
+                        ui.text("Contraseña actual").text_sm().muted();
+                        ui.text_input(&mut account.current_password).password();
+                        ui.text("Verificación").text_sm().muted();
+                        let by_email = account.method == "email";
+                        ui.row().gap(6).children(|ui| {
+                            if by_email {
+                                if ui.button("Código por email").small().primary().clicked() {
+                                    action = Some(Action::RequestChangeCode);
+                                }
+                            } else if ui.button("Código por email").small().ghost().clicked() {
+                                account.method = "email".to_owned();
+                            }
+                            if by_email {
+                                if ui.button("App 2FA").small().ghost().clicked() {
+                                    account.method = "totp".to_owned();
+                                }
+                            } else if ui.button("App 2FA").small().primary().clicked() {
+                                action = Some(Action::RequestChangeCode);
+                            }
+                        });
+                        if by_email {
+                            if ui
+                                .button("Enviar código al correo")
+                                .small()
+                                .icon(IconName::Send)
+                                .disabled(loading)
+                                .clicked()
+                            {
+                                action = Some(Action::RequestChangeCode);
+                            }
+                        } else {
+                            ui.text("Usa el código de 6 dígitos de tu app de autenticación.")
+                                .text_sm()
+                                .muted();
+                        }
+                        ui.text("Código").text_sm().muted();
+                        ui.text_input(&mut account.code).placeholder("123456");
+                        ui.text("Contraseña nueva").text_sm().muted();
+                        ui.text_input(&mut account.new_password).password();
+                        if ui
+                            .button("Cambiar contraseña")
+                            .primary()
+                            .w_fill()
+                            .icon(IconName::Check)
+                            .loading(loading)
+                            .disabled(loading)
+                            .clicked()
+                        {
+                            action = Some(Action::SubmitChangePassword);
+                        }
+                        ui.text("Al cambiarla se cierran todas tus sesiones.")
+                            .text_sm()
+                            .muted();
+                    });
+
+                    ui.card().w(width).p(16).gap(8).children(|ui| {
+                        ui.text("Doble factor (TOTP)").text_sm().muted();
+                        let enabled = info.as_ref().is_some_and(|info| info.two_factor_enabled);
+                        if enabled {
+                            ui.text(
+                                "Introduce tu contraseña y el código actual para desactivarlo.",
+                            )
+                            .text_sm()
+                            .muted();
+                            ui.text("Contraseña").text_sm().muted();
+                            ui.text_input(&mut account.disable_password).password();
+                            ui.text("Código TOTP").text_sm().muted();
+                            ui.text_input(&mut account.disable_code)
+                                .placeholder("123456");
+                            if ui
+                                .button("Desactivar 2FA")
+                                .danger()
+                                .w_fill()
+                                .disabled(loading)
+                                .clicked()
+                            {
+                                action = Some(Action::DisableTwoFactor);
+                            }
+                        } else if let Some(setup) = &account.setup {
+                            ui.text("Añade este secreto a tu app de autenticación:")
+                                .text_sm()
+                                .muted();
+                            ui.text(&setup.secret).text_sm();
+                            ui.text(&setup.otpauth_uri).text_sm().muted().truncate();
+                            ui.text("Código de la app").text_sm().muted();
+                            ui.text_input(&mut account.setup_code).placeholder("123456");
+                            if ui
+                                .button("Activar 2FA")
+                                .primary()
+                                .w_fill()
+                                .disabled(loading)
+                                .clicked()
+                            {
+                                action = Some(Action::EnableTwoFactor);
+                            }
+                        } else if ui
+                            .button("Configurar 2FA")
+                            .w_fill()
+                            .ghost()
+                            .disabled(loading)
+                            .clicked()
+                        {
+                            action = Some(Action::StartTwoFactorSetup);
+                        }
+                    });
+
+                    if ui
+                        .button("Cerrar sesión")
+                        .ghost()
+                        .w_fill()
+                        .icon(IconName::LogOut)
+                        .clicked()
+                    {
+                        action = Some(Action::Logout);
+                    }
+                });
+            });
+        }
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
 }

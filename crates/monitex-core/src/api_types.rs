@@ -506,3 +506,86 @@ pub struct OkResponse {
 pub fn channel_kind_str(kind: ChannelKind) -> &'static str {
     kind.as_str()
 }
+
+// --- Seguridad de la cuenta (recuperar/cambiar contraseña y 2FA) ---
+
+/// Petición de código para recuperar la contraseña.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgotPasswordRequest {
+    /// Email de la cuenta.
+    pub email: String,
+}
+
+/// Respuesta al pedir recuperación: cómo se entrega el código.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForgotPasswordResponse {
+    /// `email` o `totp`.
+    pub method: String,
+    /// Mensaje para mostrar.
+    pub message: String,
+}
+
+/// Restablecer contraseña con el código recibido o el 2FA.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResetPasswordRequest {
+    /// Email.
+    pub email: String,
+    /// Código de email o TOTP.
+    pub code: String,
+    /// Contraseña nueva.
+    pub new_password: String,
+}
+
+/// Pedir código para cambiar la contraseña (usuario autenticado).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePasswordCodeRequest {
+    /// `email` (envía código) o `totp` (usa la app).
+    pub method: String,
+}
+
+/// Cambiar contraseña (usuario autenticado).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    /// Contraseña actual.
+    pub current_password: String,
+    /// `email` o `totp`.
+    pub method: String,
+    /// Código recibido o TOTP.
+    pub code: String,
+    /// Contraseña nueva.
+    pub new_password: String,
+}
+
+/// Datos para activar 2FA (TOTP).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TwoFactorSetupResponse {
+    /// Secreto en base32 (para introducir a mano).
+    pub secret: String,
+    /// URI `otpauth://` (para QR).
+    pub otpauth_uri: String,
+}
+
+/// Confirmar el código de 2FA.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TwoFactorCodeRequest {
+    /// Código de 6 dígitos.
+    pub code: String,
+}
+
+/// Desactivar 2FA (contraseña + código).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TwoFactorDisableRequest {
+    /// Contraseña actual.
+    pub password: String,
+    /// Código TOTP actual.
+    pub code: String,
+}
+
+/// Estado de seguridad de la cuenta.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SecurityInfoResponse {
+    /// Email.
+    pub email: String,
+    /// ¿2FA activo?
+    pub two_factor_enabled: bool,
+}

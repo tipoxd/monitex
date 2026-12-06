@@ -98,3 +98,35 @@ mod tests {
         assert!(limiter.check("k").is_ok());
     }
 }
+
+/// Limitador de envío de códigos (recuperación/cambio).
+#[derive(Debug, Default)]
+pub struct CodeLimiter {
+    sends: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl CodeLimiter {
+    /// Crea el limitador.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registra un envío o devuelve los segundos de espera si se pasó del límite.
+    pub fn allow(&self, key: &str) -> Result<(), u64> {
+        let now = Instant::now();
+        let window = Duration::from_secs(15 * 60);
+        let mut guard = self.sends.lock().unwrap_or_else(|error| error.into_inner());
+        let entry = guard.entry(key.to_owned()).or_default();
+        entry.retain(|timestamp| now.duration_since(*timestamp) < window);
+        if entry.len() >= 3 {
+            let oldest = entry
+                .iter()
+                .min()
+                .map(|oldest| window.saturating_sub(now.duration_since(*oldest)).as_secs() + 1)
+                .unwrap_or(60);
+            return Err(oldest.max(1));
+        }
+        entry.push(now);
+        Ok(())
+    }
+}

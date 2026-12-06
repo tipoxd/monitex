@@ -20,7 +20,7 @@ use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
 use monitex_core::outbox::{OutboxEntry, OutboxItem, OutboxStatus};
 use monitex_core::plan::Plan;
 use monitex_core::project::{NewProject, Project};
-use monitex_core::repo::{MonitorFilter, StorageError, Store};
+use monitex_core::repo::{MonitorFilter, StorageError, Store, StoredAuthCode};
 use monitex_core::time::{Timestamp, unix_ms};
 use monitex_core::user::{SessionContext, User};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -902,6 +902,114 @@ impl Store for SqliteStore {
         .await
         .map_err(db_error)?;
         rows.into_iter().map(user_from_row).collect()
+    }
+
+    async fn set_user_totp(
+        &self,
+        user_id: i64,
+        secret_enc: Option<&[u8]>,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        sqlx::query("UPDATE users SET totp_secret_enc = ?, totp_enabled = ? WHERE id = ?")
+            .bind(secret_enc)
+            .bind(i64::from(enabled))
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn user_totp(&self, user_id: i64) -> Result<Option<(Vec<u8>, bool)>, StorageError> {
+        let row = sqlx::query_as::<_, (Option<Vec<u8>>, i64)>(
+            "SELECT totp_secret_enc, totp_enabled FROM users WHERE id = ?",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(row.and_then(|(secret, enabled)| secret.map(|secret| (secret, enabled != 0))))
+    }
+
+    async fn replace_auth_code(
+        &self,
+        user_id: i64,
+        purpose: &str,
+        code_hash: &str,
+        expires_at: i64,
+        created_at: i64,
+    ) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM auth_codes WHERE user_id = ? AND purpose = ?")
+            .bind(user_id)
+            .bind(purpose)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        sqlx::query(
+            "INSERT INTO auth_codes (user_id, purpose, code_hash, expires_at, attempts, created_at)
+             VALUES (?, ?, ?, ?, 0, ?)",
+        )
+        .bind(user_id)
+        .bind(purpose)
+        .bind(code_hash)
+        .bind(expires_at)
+        .bind(created_at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn auth_code(
+        &self,
+        user_id: i64,
+        purpose: &str,
+    ) -> Result<Option<StoredAuthCode>, StorageError> {
+        let row = sqlx::query_as::<_, (i64, String, i64, i64)>(
+            "SELECT id, code_hash, expires_at, attempts FROM auth_codes
+             WHERE user_id = ? AND purpose = ?
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+        )
+        .bind(user_id)
+        .bind(purpose)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(
+            row.map(|(id, code_hash, expires_at, attempts)| StoredAuthCode {
+                id,
+                code_hash,
+                expires_at,
+                attempts,
+            }),
+        )
+    }
+
+    async fn bump_auth_code_attempts(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query("UPDATE auth_codes SET attempts = attempts + 1 WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn delete_auth_codes(&self, user_id: i64) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM auth_codes WHERE user_id = ?")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn delete_user_sessions(&self, user_id: i64) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
     }
 
     async fn create_session(

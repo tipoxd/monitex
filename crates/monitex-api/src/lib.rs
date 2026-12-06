@@ -24,7 +24,7 @@ use axum::Router;
 use axum::routing::{delete, get, patch, post};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
-use rate_limit::LoginLimiter;
+use rate_limit::{CodeLimiter, LoginLimiter};
 
 /// Estado compartido de la API.
 #[derive(Debug, Clone)]
@@ -35,6 +35,8 @@ pub struct AppState {
     pub cipher: Arc<Cipher>,
     /// Limitador de intentos de login.
     pub login_limiter: Arc<LoginLimiter>,
+    /// Limitador de envío de códigos por email.
+    pub code_limiter: Arc<CodeLimiter>,
 }
 
 impl AppState {
@@ -44,6 +46,7 @@ impl AppState {
             store,
             cipher: Arc::new(cipher),
             login_limiter: Arc::new(LoginLimiter::new()),
+            code_limiter: Arc::new(CodeLimiter::new()),
         }
     }
 }
@@ -52,6 +55,18 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/api/v1/auth/me", get(routes::me))
+        .route("/api/v1/auth/security", get(routes::security_info))
+        .route(
+            "/api/v1/auth/change-password/code",
+            post(routes::change_password_code),
+        )
+        .route(
+            "/api/v1/auth/change-password",
+            post(routes::change_password),
+        )
+        .route("/api/v1/auth/2fa/setup", post(routes::two_factor_setup))
+        .route("/api/v1/auth/2fa/enable", post(routes::two_factor_enable))
+        .route("/api/v1/auth/2fa/disable", post(routes::two_factor_disable))
         .route("/api/v1/auth/logout", post(routes::logout))
         .route("/api/v1/plan", get(routes::plan))
         .route("/api/v1/summary", get(routes::summary))
@@ -93,6 +108,11 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(routes::health))
         .route("/api/v1/auth/login", post(routes::login))
+        .route(
+            "/api/v1/auth/forgot-password",
+            post(routes::forgot_password),
+        )
+        .route("/api/v1/auth/reset-password", post(routes::reset_password))
         .merge(protected)
         .with_state(state)
 }
