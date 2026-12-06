@@ -13,7 +13,20 @@ cd "$ROOT"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 JAVA_HOME="${JAVA_HOME:-$HOME/Android/jdk21}"
 ABI="${ABI:-arm64-v8a}"
-TARGET="aarch64-linux-android"
+case "$ABI" in
+    arm64-v8a) TARGET="aarch64-linux-android" ;;
+    x86_64) TARGET="x86_64-linux-android" ;;
+    armeabi-v7a) TARGET="armv7-linux-androideabi" ;;
+    *)
+        echo "ABI no soportada: $ABI (usa arm64-v8a, x86_64 o armeabi-v7a)" >&2
+        exit 1
+        ;;
+esac
+if [[ "$ABI" == "arm64-v8a" ]]; then
+    OUT_NAME="monitex-android-arm64.apk"
+else
+    OUT_NAME="monitex-android-$ABI.apk"
+fi
 export PATH="$JAVA_HOME/bin:$PATH"
 
 BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)"
@@ -25,7 +38,11 @@ fi
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
 
 echo "== compilando Rust para $TARGET =="
-cargo ndk -t "$ABI" build --release -p monitex-mobile
+FEATURES=()
+if [[ "${MONITEX_ANDROID_DEMO:-0}" == "1" ]]; then
+    FEATURES=(--features android-demo)
+fi
+cargo ndk -t "$ABI" build --release -p monitex-mobile "${FEATURES[@]}"
 SO="target/$TARGET/release/libmonitex_mobile.so"
 [[ -f "$SO" ]] || { echo "no se generó $SO" >&2; exit 1; }
 
@@ -70,7 +87,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
 fi
 mkdir -p "$ROOT/dist"
 "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:monitex \
-    --key-pass pass:monitex --out "$ROOT/dist/monitex-android-arm64.apk" \
+    --key-pass pass:monitex --out "$ROOT/dist/$OUT_NAME" \
     "$BUILD/aligned.apk"
-"$BUILD_TOOLS/apksigner" verify "$ROOT/dist/monitex-android-arm64.apk"
-echo "APK: $ROOT/dist/monitex-android-arm64.apk"
+"$BUILD_TOOLS/apksigner" verify "$ROOT/dist/$OUT_NAME"
+echo "APK: $ROOT/dist/$OUT_NAME"

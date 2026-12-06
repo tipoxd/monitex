@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (validación en emulador Android)
+
+- `scripts/package-android.sh` acepta `ABI` (arm64-v8a, x86_64, armeabi-v7a)
+  con nombres de APK por ABI.
+- Feature de desarrollo `android-demo` (login automático y pantalla fija vía
+  `MONITEX_DEMO_*`/`MONITEX_DEMO_SCREEN`) para validar pantallas en el
+  emulador, donde los taps inyectados no llegan a CPUI.
+- Capturas reales de Android (`docs/assets/android-*.png`): login y dashboard
+  contra el servidor de pruebas (HTTP, red del emulador).
+
 ### Añadido (responsive para móvil)
 
 - Login: ancho y padding adaptativos, selector de modo (Self-hosted / Monitex
