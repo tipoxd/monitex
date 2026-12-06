@@ -21,7 +21,7 @@ mod tests;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
 use rate_limit::LoginLimiter;
@@ -59,6 +59,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/projects",
             get(routes::list_projects).post(routes::create_project),
         )
+        .route("/api/v1/projects/{id}", delete(routes::delete_project))
         .route(
             "/api/v1/monitors",
             get(routes::list_monitors).post(routes::create_monitor),

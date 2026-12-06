@@ -440,3 +440,111 @@ async fn login_tiene_rate_limit() {
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(response.headers().get("retry-after").is_some());
 }
+
+#[tokio::test]
+async fn mueve_monitor_y_borra_proyecto_vacio() {
+    let (app, _store, _account, token) = setup().await;
+
+    let mut projects = Vec::new();
+    for name in ["Origen", "Destino"] {
+        let project: ProjectDto = json(
+            app.clone()
+                .oneshot(authed(
+                    "POST",
+                    "/api/v1/projects",
+                    &token,
+                    Some(serde_json::json!({ "name": name }).to_string()),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        projects.push(project);
+    }
+
+    let monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": projects[0].id,
+                        "name": "movible",
+                        "kind": "http",
+                        "target": "https://ejemplo.com",
+                        "interval_s": 60
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    // Mover el monitor al proyecto destino.
+    let moved: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "PATCH",
+                &format!("/api/v1/monitors/{}", monitor.id),
+                &token,
+                Some(serde_json::json!({ "project_id": projects[1].id }).to_string()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(moved.project_id, projects[1].id);
+
+    // El origen queda vacío y se puede borrar.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/projects/{}", projects[0].id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // El destino no se puede borrar mientras tenga el monitor.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/projects/{}", projects[1].id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    // Sin monitor, sí.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/monitors/{}", monitor.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = app
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/projects/{}", projects[1].id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}

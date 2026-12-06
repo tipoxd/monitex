@@ -218,6 +218,35 @@ pub async fn create_project(
     Ok(Json(ProjectDto::from(&project)))
 }
 
+/// `DELETE /api/v1/projects/{id}`.
+///
+/// Solo se borra si no le quedan monitores (hay que moverlos antes).
+///
+/// # Errores
+/// 404 si el proyecto no es de la cuenta; 409 si aún tiene monitores.
+pub async fn delete_project(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let project = owned_project(&state, &ctx.account, id).await?;
+    let monitors = state
+        .store
+        .list_monitors(&MonitorFilter {
+            account: Some(ctx.account.id),
+            project: Some(project.id),
+            enabled_only: false,
+        })
+        .await?;
+    if !monitors.is_empty() {
+        return Err(ApiError::Conflict(
+            "el proyecto tiene monitores; muévelos antes de borrarlo".to_owned(),
+        ));
+    }
+    state.store.delete_project(project.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// `GET /api/v1/monitors`.
 ///
 /// # Errores
@@ -302,6 +331,10 @@ pub async fn update_monitor(
     Json(request): Json<UpdateMonitorRequest>,
 ) -> JsonResult<MonitorDto> {
     let mut monitor = owned_monitor(&state, &ctx.account, id).await?;
+    if let Some(project_id) = request.project_id {
+        let project = owned_project(&state, &ctx.account, project_id).await?;
+        monitor.project_id = project.id;
+    }
     if let Some(name) = request.name {
         monitor.name = name;
     }

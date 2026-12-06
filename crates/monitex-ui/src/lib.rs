@@ -27,6 +27,7 @@ pub mod session;
 pub mod widgets;
 pub mod worker;
 
+use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -76,7 +77,10 @@ pub(crate) enum Action {
     OpenChannels,
     OpenMonitor(i64),
     BackToDashboard,
-    ToggleMonitor { id: i64, enabled: bool },
+    ToggleMonitor {
+        id: i64,
+        enabled: bool,
+    },
     RefreshDetail,
     EditMonitor,
     NewProject,
@@ -88,8 +92,21 @@ pub(crate) enum Action {
     SaveChannel,
     RefreshChannels,
     TestChannel(i64),
-    ToggleChannel { id: i64, enabled: bool },
+    ToggleChannel {
+        id: i64,
+        enabled: bool,
+    },
     RequestDeleteChannel(i64),
+    /// Mover un monitor a otro proyecto.
+    MoveMonitor {
+        monitor_id: i64,
+        project_id: i64,
+        delete_source: Option<i64>,
+    },
+    /// Confirmar mover el monitor pendiente y borrar el proyecto vacío.
+    ConfirmPendingMove,
+    /// Cancelar el movimiento pendiente.
+    CancelPendingMove,
     Logout,
 }
 
@@ -258,6 +275,25 @@ impl Default for ChannelFormState {
     }
 }
 
+/// Estado de un arrastre de monitor en el dashboard.
+#[derive(Debug, Clone)]
+pub(crate) struct DragState {
+    pub monitor_id: i64,
+    pub source_project: i64,
+    pub start: (f32, f32),
+    pub active: bool,
+}
+
+/// Movimiento pendiente de confirmar porque dejaría un proyecto vacío.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingMove {
+    pub monitor_id: i64,
+    pub source_project: i64,
+    pub target_project: i64,
+    pub source_name: String,
+    pub target_name: String,
+}
+
 /// Aplicación de Monitex.
 pub struct MonitexApp {
     pub(crate) screen: Screen,
@@ -271,6 +307,10 @@ pub struct MonitexApp {
     pub(crate) channel_form: ChannelFormState,
     pub(crate) channels_cache: Vec<ChannelDto>,
     pub(crate) banner: Option<(String, bool)>,
+    pub(crate) collapsed_projects: BTreeSet<i64>,
+    pub(crate) drag: Option<DragState>,
+    pub(crate) pending_move: Option<PendingMove>,
+    pub(crate) project_rects: Vec<(cpui::Rect, i64)>,
     command_tx: Sender<Command>,
     event_rx: Receiver<Event>,
     waker_slot: Arc<Mutex<Option<Waker>>>,
@@ -308,6 +348,10 @@ impl MonitexApp {
             channel_form: ChannelFormState::default(),
             channels_cache: Vec::new(),
             banner: None,
+            collapsed_projects: BTreeSet::new(),
+            drag: None,
+            pending_move: None,
+            project_rects: Vec::new(),
             command_tx,
             event_rx,
             waker_slot,
@@ -410,6 +454,8 @@ impl MonitexApp {
                 self.channel_form.loading = false;
                 self.monitor_form.pending_delete = false;
                 self.channels.pending_delete = None;
+                self.drag = None;
+                self.pending_move = None;
                 self.screen = match go {
                     SavedTarget::Dashboard => {
                         self.detail = DetailState::default();
@@ -635,6 +681,7 @@ impl MonitexApp {
                 }
                 if form.editing.is_some() {
                     let request = UpdateMonitorRequest {
+                        project_id: None,
                         name: Some(name),
                         enabled: Some(form.enabled),
                         interval_s: Some(form.interval_s),
@@ -775,6 +822,36 @@ impl MonitexApp {
                     channel_id: id,
                 });
             }
+            Action::MoveMonitor {
+                monitor_id,
+                project_id,
+                delete_source,
+            } => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.banner = Some(("moviendo monitor…".to_owned(), true));
+                self.send(Command::MoveMonitor {
+                    session,
+                    monitor_id,
+                    project_id,
+                    delete_project: delete_source,
+                });
+            }
+            Action::ConfirmPendingMove => {
+                let Some(pending) = self.pending_move.take() else {
+                    return;
+                };
+                self.handle_action(Action::MoveMonitor {
+                    monitor_id: pending.monitor_id,
+                    project_id: pending.target_project,
+                    delete_source: Some(pending.source_project),
+                });
+            }
+            Action::CancelPendingMove => {
+                self.pending_move = None;
+                self.banner = None;
+            }
             Action::Logout => {
                 if let Some(session) = self.session.take() {
                     self.send(Command::Logout { session });
@@ -787,6 +864,10 @@ impl MonitexApp {
                 self.detail = DetailState::default();
                 self.channels = ChannelsState::default();
                 self.channels_cache.clear();
+                self.collapsed_projects.clear();
+                self.drag = None;
+                self.pending_move = None;
+                self.project_rects.clear();
                 self.banner = None;
             }
         }

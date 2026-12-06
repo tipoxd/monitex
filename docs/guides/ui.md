@@ -34,8 +34,15 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
 ![Detalle de monitor](../assets/f4-detalle.png)
 
 - El dashboard se refresca solo cada 30 s (y a mano con *Actualizar*).
-- Cada proyecto es una sección plegable (`ui.collapsible`) con sus monitores
+- Cada proyecto es una cabecera plegable (icono, contador) con sus monitores
   dentro; se recuerda el estado mientras la app está abierta.
+- Cada monitor muestra el icono de su tipo (Globe = HTTP, Server = TCP,
+  Zap = heartbeat) junto al semáforo.
+- **Mover monitores arrastrando**: mantén pulsado un monitor y suéltalo sobre la
+  cabecera de otro proyecto. Las cabeceras se resaltan como zona de destino.
+  Si el proyecto de origen solo tenía ese monitor, aparece un aviso y hay que
+  confirmar: al moverlo, el proyecto vacío **se elimina** (backend
+  `DELETE /projects/{id}`).
 - Todas las pantallas y botones principales llevan icono (Home, Bell, Monitor,
   Plus, Refresh, Edit, Trash, Send, Play/Pause, LogOut…).
 - La UI nunca bloquea: las peticiones van por un hilo con runtime Tokio y
