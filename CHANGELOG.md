@@ -16,6 +16,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 - El diálogo de actualización muestra el error si falla.
 - Versión 0.1.4; al migrar de claves efímeras hay que desinstalar/instalar una vez.
 
+### Corregido (sesión Android)
+
+- La sesión se guarda en `getFilesDir()/session.json` (sandbox privado de la app)
+  y se restaura al abrir; ya no hay que iniciar sesión en cada arranque.
+
 ### Añadido / corregido (dashboard: scroll, búsqueda y filtros)
 
 - La lista de monitores usa `h_fill` y hace scroll hasta el final (antes se

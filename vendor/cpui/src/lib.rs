@@ -141,7 +141,7 @@ pub use action::{Action, Keymap, KeymapProblem};
 #[cfg(target_os = "android")]
 pub use app::AndroidApp;
 #[cfg(target_os = "android")]
-pub use platform::android::install_apk_from_url;
+pub use platform::android::{files_dir, install_apk_from_url};
 pub use app::{App, Appearance, Error, Options, Waker, run};
 pub use context::{Context, FrameOutput};
 pub use cpui_render::{

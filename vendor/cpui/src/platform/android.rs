@@ -113,6 +113,34 @@ pub fn install_apk_from_url(url: &str) -> bool {
     .is_some()
 }
 
+/// Directorio privado de datos de la app (`Context.getFilesDir()`).
+pub fn files_dir() -> Option<String> {
+    with_activity(|env, activity| {
+        let dir = env
+            .call_method(
+                activity,
+                jni_str!("getFilesDir"),
+                jni_sig!("()Ljava/io/File;"),
+                &[],
+            )?
+            .l()?;
+        if dir.is_null() {
+            return Ok(None);
+        }
+        let path = env
+            .call_method(
+                &dir,
+                jni_str!("getAbsolutePath"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        let path = env.cast_local::<JString>(path)?;
+        Ok(Some(path.try_to_string(env)?))
+    })
+    .flatten()
+}
+
 /// With `CpuiActivity`, starts or ends text input by focus (restarting if `switched`) and returns
 /// true.
 pub(crate) fn sync_text_input(focused: bool, switched: bool) -> bool {

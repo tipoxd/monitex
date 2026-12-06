@@ -16,8 +16,13 @@ pub struct Session {
     pub email: String,
 }
 
-/// Ruta del archivo de sesión (`~/.config/monitex/session.json` en Linux).
+/// Ruta del archivo de sesión (`~/.config/monitex/session.json` en Linux,
+/// `getFilesDir()/session.json` en Android).
 pub fn config_path() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = cpui::files_dir() {
+        return PathBuf::from(dir).join("session.json");
+    }
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
         && !xdg.trim().is_empty()
     {
@@ -36,14 +41,6 @@ pub fn config_path() -> PathBuf {
 }
 
 /// Carga la sesión si existe y es válida.
-#[cfg(target_os = "android")]
-pub fn load() -> Option<Session> {
-    // En Android no hay HOME de escritorio: se vuelve a entrar al abrir la app.
-    None
-}
-
-/// Carga la sesión si existe y es válida.
-#[cfg(not(target_os = "android"))]
 pub fn load() -> Option<Session> {
     let path = config_path();
     let text = std::fs::read_to_string(path).ok()?;
@@ -52,18 +49,10 @@ pub fn load() -> Option<Session> {
 
 /// Guarda la sesión creando el directorio si hace falta.
 ///
-/// # Errores
-/// Devuelve el error de E/S si no se puede escribir.
-#[cfg(target_os = "android")]
-pub fn save(_session: &Session) -> std::io::Result<()> {
-    Ok(())
-}
-
-/// Guarda la sesión creando el directorio si hace falta.
+/// En Android el archivo va al directorio privado de la app (sandbox).
 ///
 /// # Errores
 /// Devuelve el error de E/S si no se puede escribir.
-#[cfg(not(target_os = "android"))]
 pub fn save(session: &Session) -> std::io::Result<()> {
     let path = config_path();
     if let Some(parent) = path.parent() {
@@ -77,14 +66,9 @@ pub fn save(session: &Session) -> std::io::Result<()> {
 }
 
 /// Borra la sesión guardada (logout).
-#[cfg(not(target_os = "android"))]
 pub fn clear() {
     let _ = std::fs::remove_file(config_path());
 }
-
-/// Borra la sesión guardada (logout).
-#[cfg(target_os = "android")]
-pub fn clear() {}
 
 #[cfg(unix)]
 fn restrict(path: &std::path::Path) -> std::io::Result<()> {
