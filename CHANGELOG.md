@@ -5,6 +5,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (actualización Android)
+
+- Cada release se firmaba con una clave nueva (keystore generado en cada runner),
+  así que Android rechazaba la actualización. Ahora el APK se firma con una
+  **clave estable** desde secrets de GitHub
+  (`ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`).
+- Java: comprueba el permiso de "instalar apps desconocidas" y abre Ajustes si
+  falta; registra los errores del instalador en logcat (antes se ignoraban).
+- El diálogo de actualización muestra el error si falla.
+- Versión 0.1.4; al migrar de claves efímeras hay que desinstalar/instalar una vez.
+
 ### Añadido / corregido (dashboard: scroll, búsqueda y filtros)
 
 - La lista de monitores usa `h_fill` y hace scroll hasta el final (antes se

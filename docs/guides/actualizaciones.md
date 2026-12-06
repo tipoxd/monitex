@@ -23,6 +23,24 @@ No bloquea la UI: la consulta y la descarga van en el hilo `worker`.
 | Windows | `monitex-windows-*.zip` | Extrae `monitex.exe`; un `.cmd` espera al cierre, reemplaza con rollback (`copy`, fallback) y relanza |
 | Android | `monitex-android-arm64.apk` | `CpuiActivity` descarga el APK y lo instala con `PackageInstaller`; el sistema pide confirmación |
 
+### Firma Android (importante)
+
+Los APK deben firmarse **siempre con la misma clave** o Android rechaza la
+actualización (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). En CI se usa una clave
+estable guardada en los secrets del repositorio:
+
+- `ANDROID_KEYSTORE_BASE64`: keystore en base64.
+- `ANDROID_KEYSTORE_PASSWORD`: contraseña del keystore.
+- `ANDROID_KEY_ALIAS` (opcional): alias, por defecto `monitex`.
+
+Genera el keystore una vez y **guárdalo con su contraseña**; si se pierde no se
+podrán publicar actualizaciones compatibles. El archivo local de referencia está
+en `dist/android-signing/` (no se versiona).
+
+Al migrar desde builds firmados con claves efímeras hay que **desinstalar e
+instalar una vez** el APK firmado con la clave estable; a partir de ahí las
+actualizaciones in-app funcionan.
+
 Notas:
 
 - En Android el sistema **siempre** muestra el diálogo de instalación; no existe

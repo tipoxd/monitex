@@ -76,18 +76,21 @@ with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as archive:
     archive.write(library, f"lib/{library.rsplit('/', 2)[-2]}/{library.rsplit('/', 1)[-1]}")
 PYEOF
 
-echo "== firmando (debug) =="
+echo "== firmando =="
 "$BUILD_TOOLS/zipalign" -f 4 "$BUILD/base.apk" "$BUILD/aligned.apk"
-KEYSTORE="$HOME/.android/monitex-debug.keystore"
+KEYSTORE="${MONITEX_ANDROID_KEYSTORE:-$HOME/.android/monitex-debug.keystore}"
+KEY_ALIAS="${MONITEX_ANDROID_KEY_ALIAS:-monitex}"
+STORE_PASS="${MONITEX_ANDROID_KEYSTORE_PASSWORD:-monitex}"
+KEY_PASS="${MONITEX_ANDROID_KEY_PASSWORD:-$STORE_PASS}"
 mkdir -p "$(dirname "$KEYSTORE")"
 if [[ ! -f "$KEYSTORE" ]]; then
-    keytool -genkeypair -keystore "$KEYSTORE" -alias monitex \
-        -storepass monitex -keypass monitex -keyalg RSA -keysize 2048 \
+    keytool -genkeypair -keystore "$KEYSTORE" -alias "$KEY_ALIAS" \
+        -storepass "$STORE_PASS" -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 \
         -validity 10000 -dname "CN=Monitex Debug,O=Monitex,C=VE"
 fi
 mkdir -p "$ROOT/dist"
-"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:monitex \
-    --key-pass pass:monitex --out "$ROOT/dist/$OUT_NAME" \
-    "$BUILD/aligned.apk"
+"$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+    --ks-pass "pass:$STORE_PASS" --key-pass "pass:$KEY_PASS" \
+    --out "$ROOT/dist/$OUT_NAME" "$BUILD/aligned.apk"
 "$BUILD_TOOLS/apksigner" verify "$ROOT/dist/$OUT_NAME"
 echo "APK: $ROOT/dist/$OUT_NAME"

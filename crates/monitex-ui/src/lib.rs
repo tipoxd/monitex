@@ -437,6 +437,8 @@ pub struct MonitexApp {
     pub(crate) update_dialog: bool,
     /// Se está descargando/aplicando una actualización.
     pub(crate) update_installing: bool,
+    /// Error de la última actualización.
+    pub(crate) update_error: Option<String>,
     /// Última comprobación de actualización.
     pub(crate) last_update_check: Instant,
     pub(crate) dev_open_delete_dialog: bool,
@@ -489,6 +491,7 @@ impl MonitexApp {
             update: None,
             update_dialog: false,
             update_installing: false,
+            update_error: None,
             last_update_check: Instant::now(),
             dev_open_delete_dialog: false,
             project_rects: Vec::new(),
@@ -782,6 +785,7 @@ impl MonitexApp {
             }
             Event::UpdateInstalled { message, restart } => {
                 self.update_installing = false;
+                self.update_error = None;
                 self.banner = Some((message, true));
                 if restart {
                     std::process::exit(0);
@@ -789,6 +793,7 @@ impl MonitexApp {
             }
             Event::UpdateFailed(message) => {
                 self.update_installing = false;
+                self.update_error = Some(message.clone());
                 self.banner = Some((message, false));
             }
             Event::SecurityInfo(info) => {
@@ -1311,6 +1316,7 @@ impl MonitexApp {
                     return;
                 };
                 self.update_installing = true;
+                self.update_error = None;
                 self.banner = Some(("descargando actualización…".to_owned(), true));
                 self.send(Command::InstallUpdate { info });
             }
@@ -1425,6 +1431,9 @@ impl App for MonitexApp {
                         monitex_core::VERSION,
                         info.version
                     ));
+                    if let Some(error) = &self.update_error {
+                        ui.alert(error).danger();
+                    }
                     ui.text("Novedades:").text_sm().muted();
                     ui.scroll().w_fill().max_h(240).children(|ui| {
                         ui.text(&info.notes);

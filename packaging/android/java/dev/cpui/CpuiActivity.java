@@ -4,7 +4,10 @@ import android.app.NativeActivity;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.util.Log;
 import android.view.ViewGroup;
 
 import java.io.File;
@@ -40,8 +43,19 @@ public class CpuiActivity extends NativeActivity {
         runOnUiThread(() -> input.restart());
     }
 
+    private static final String TAG = "MonitexUpdate";
+
     /** Descarga un APK y lanza el instalador del sistema; llamado desde Rust. */
     public void installApkFromUrl(String url) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            Log.w(TAG, "permiso para instalar apps desconocidas no concedido");
+            Intent settings = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+            settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(settings);
+            return;
+        }
         new Thread(() -> {
             try {
                 File apk = new File(getCacheDir(), "monitex-update.apk");
@@ -72,8 +86,9 @@ public class CpuiActivity extends NativeActivity {
                 PendingIntent pending = PendingIntent.getBroadcast(this, sessionId, result,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
                 session.commit(pending.getIntentSender());
-            } catch (Exception ignored) {
-                // El usuario verá el error del sistema o el aviso de "fuente desconocida".
+                Log.i(TAG, "sesión de instalación enviada");
+            } catch (Exception error) {
+                Log.e(TAG, "fallo al instalar la actualización", error);
             }
         }).start();
     }
