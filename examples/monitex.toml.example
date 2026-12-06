@@ -1,0 +1,31 @@
+# Ejemplo de configuración del servidor. Todas las claves se pueden sustituir
+# por variables de entorno MONITEX_* (tienen prioridad).
+#
+# Copiar a /etc/monitex/monitex.toml o pasar con --config.
+
+[server]
+bind = "127.0.0.1:8787"
+# SQLite: un archivo, sin servidor. Ver docs/adr/0003.
+db_path = "/var/lib/monitex/monitex.db"
+log = "info"
+# URL pública para enlaces en correos y status page (F8).
+base_url = "https://monitor.ejemplo.com"
+
+[engine]
+# Chequeos simultáneos máximos.
+max_in_flight = 32
+# Jitter (porcentaje del intervalo) para no golpear todo a la vez.
+jitter_percent = 10
+
+[retention]
+raw_days = 14        # check_results crudos
+rollup_months = 13   # agregados hora/día
+
+[notifications]
+# Reintentos del outbox: 30s, 1m, 5m, 15m y luego cada 30m hasta 10 intentos.
+max_attempts = 10
+reminder_minutes = 60
+
+[auth]
+# Sesiones de 30 días; tokens opacos hasheados en BD.
+session_days = 30

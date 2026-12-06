@@ -1,0 +1,21 @@
+[package]
+name = "monitex-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Aplicación de escritorio de Monitex (Linux, Windows, macOS)."
+publish = false
+
+[[bin]]
+name = "monitex"
+path = "src/main.rs"
+
+[dependencies]
+monitex-core = { path = "../../crates/monitex-core" }
+cpui.workspace = true
+
+[lints]
+workspace = true

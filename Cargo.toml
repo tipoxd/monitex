@@ -1,0 +1,53 @@
+# Workspace virtual: aquí no hay paquete, solo configuración compartida.
+#
+# Mapa de crates (ver docs/architecture/overview.md y docs/adr/0001):
+#   crates/monitex-core      dominio puro: tipos, reglas, marca, reloj
+#   crates/monitex-engine    scheduler + probes + incidentes        (F1)
+#   crates/monitex-store     repositorios SQLite + migraciones      (F1)
+#   crates/monitex-notify    Telegram / SMTP / webhook + outbox     (F2)
+#   crates/monitex-api       axum: REST /api/v1, auth, planes       (F3)
+#   crates/monitex-client    cliente HTTP tipado                    (F3)
+#   crates/monitex-ui        pantallas CPUI compartidas             (F4)
+#   apps/monitex-server      binario headless                       (F3)
+#   apps/monitex-desktop     binario de escritorio (CPUI)           (F0)
+#   apps/monitex-mobile      entradas Android/iOS                   (F6)
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/monitex-core",
+    "apps/monitex-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+authors = ["Glicht8k <rosalesvallorani@gmail.com>"]
+repository = "https://github.com/monitex/monitex"
+
+[workspace.dependencies]
+# UI nativa multiplataforma, renderizada en CPU. Pin exacto: CPUI está en 0.1.x
+# y su API todavía cambia entre versiones menores (ver docs/adr/0002).
+cpui = "=0.1.3"
+
+# Dependencias de build del núcleo (branding.toml).
+toml = "0.8"
+
+# Las dependencias de F1+ (tokio, sqlx, reqwest, axum, serde, tracing...)
+# se añaden aquí cuando se usan por primera vez: cargo avisa de las que no
+# tienen consumidor, y no queremos ruido de warnings en F0.
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Perfil de release pequeño y rápido para instaladores (ver CPUI distribution).
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

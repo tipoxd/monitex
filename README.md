@@ -1,0 +1,82 @@
+# Monitex
+
+**Tu panel de uptime: self-hosted o en la nube.** Vigila APIs (Laravel,
+Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
+cae.
+
+> **Estado: F0 (base del proyecto).** El nombre y el logo son provisionales y
+> se cambian en `branding.toml` + `assets/branding/` (ver
+> [docs/guides/renombrar.md](docs/guides/renombrar.md)).
+
+![Ventana de F0](docs/assets/f0-ventana.png)
+
+## Qué hace (y qué hará)
+
+| Fase | Alcance |
+|---|---|
+| **F0** | Estructura, marca, documentación, ventana mínima con CPUI |
+| **F1** | Dominio, SQLite, motor de chequeos HTTP/TCP/heartbeat |
+| **F2** | Alertas Telegram + SMTP con outbox y reintentos |
+| **F3** | API `/api/v1`, autenticación, cuentas y planes |
+| **F4** | UI de escritorio completa (Linux primero) |
+| **F5** | Empaquetado (.deb/AppImage/NSIS/MSI/dmg), systemd y docker |
+| **F6** | Android |
+| **F7** | iOS |
+| **F8** | Status page pública, métricas, webhooks, facturación |
+
+## Dos modos, la misma app
+
+Al entrar, la app te pregunta cómo usarla:
+
+- **Todo en uno**: el servidor y la base de datos corren en tu equipo o VPS.
+  Sin cuentas ni cuotas.
+- **Monitex Cloud**: te conectas a la instancia gestionada. El plan gratuito
+  incluye 1 proyecto y 5 endpoints; hay planes superiores
+  ([detalle](docs/architecture/modos-y-planes.md)).
+
+En ambos casos la app es nativa, ligera y la misma en Linux, Windows, macOS
+(y Android/iOS cuando CPUI lo permita).
+
+## Stack
+
+- **Rust** (edición 2024) + **CPUI** para la UI nativa (render en CPU, ~2 MB
+  de binario, ~27 MB de RAM).
+- **Tokio** para el motor de chequeos, **axum** para la API.
+- **SQLite** (WAL) con `sqlx` y migraciones embebidas — Postgres llegará como
+  adaptador, no como reescritura (ver [ADR 0003](docs/adr/0003-sqlite-primero.md)).
+- **Telegram** (Bot API) y **SMTP** (`lettre`) como canales de alerta.
+
+## Empezar a desarrollar
+
+```bash
+# Requisitos: Rust 1.89+ (rustup)
+git clone <repo> monitex && cd monitex
+cargo run -p monitex-desktop
+```
+
+Guía completa: [docs/guides/getting-started.md](docs/guides/getting-started.md).
+
+## Estructura
+
+```
+crates/monitex-core       dominio puro + marca generada desde branding.toml
+apps/monitex-desktop      app de escritorio (CPUI)
+docs/                     arquitectura, ADRs, guías, runbooks
+deploy/                   systemd, docker-compose, Dockerfile
+assets/branding/          logo y (F5) iconos de instalador
+branding.toml             ← nombre, tagline, colores, identificador
+```
+
+Regla de oro: `docs/` es el *cómo* (técnico); el vault de Obsidian `Monitex/`
+es el *por qué* y el estado del proyecto.
+
+## Decisiones
+
+- [ADR 0001 — Workspace y hexagonal](docs/adr/0001-workspace-y-hexagonal.md)
+- [ADR 0002 — CPUI como UI](docs/adr/0002-cpui-como-ui.md)
+- [ADR 0003 — SQLite primero](docs/adr/0003-sqlite-primero.md)
+- [ADR 0004 — Servidor + clientes, self-hosted y cloud](docs/adr/0004-modos-self-hosted-y-cloud.md)
+
+## Licencia
+
+[Apache-2.0](LICENSE). El código de CPUI también es Apache-2.0.

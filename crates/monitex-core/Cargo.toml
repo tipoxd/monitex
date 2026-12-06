@@ -1,0 +1,16 @@
+[package]
+name = "monitex-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Dominio puro de Monitex: tipos, reglas de negocio y marca. Sin IO."
+publish = false
+
+[build-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

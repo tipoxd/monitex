@@ -1,0 +1,34 @@
+[Unit]
+Description=Monitex uptime monitor
+Documentation=https://github.com/monitex/monitex
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=monitex
+Group=monitex
+EnvironmentFile=/etc/monitex/monitex.env
+ExecStart=/usr/local/bin/monitex-server
+Restart=always
+RestartSec=5
+StateDirectory=monitex
+StateDirectoryMode=0750
+
+# Hardening (ver docs/architecture/security.md)
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/monitex
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
