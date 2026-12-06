@@ -9,6 +9,7 @@
 //! monitex-server --db ./monitex.db monitors add --project apis-laravel \
 //!     --name api-pagos --url https://api.ejemplo.com/health
 //! monitex-server --db ./monitex.db check
+//! monitex-server --db ./monitex.db db maintain --retention-days 30 --dry-run
 //! monitex-server --db ./monitex.db run
 //! ```
 
@@ -27,7 +28,7 @@ use monitex_core::time::{format_duration_ms, format_timestamp};
 use monitex_core::{Account, BRANDING, MonitorId, Store, Transition, VERSION, slugify};
 use monitex_engine::{CheckReport, Engine, OutboxWorker, Probes};
 use monitex_notify::Cipher;
-use monitex_store::SqliteStore;
+use monitex_store::{SqliteStore, run_maintenance};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -256,6 +257,17 @@ enum DbCommand {
     Init,
     /// Lista los planes y sus límites.
     Plans,
+    /// Ejecuta una pasada de rollups y retención.
+    Maintain {
+        /// Días de retención de los chequeos crudos (por defecto 30).
+        ///
+        /// También se puede fijar con `MONITEX_RETENTION_DAYS`.
+        #[arg(long, env = "MONITEX_RETENTION_DAYS")]
+        retention_days: Option<u32>,
+        /// Solo informa lo que se haría, sin escribir ni borrar nada.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -350,6 +362,18 @@ async fn main() -> Result<()> {
                 );
             }
             DbCommand::Plans => list_plans(&store).await?,
+            DbCommand::Maintain {
+                retention_days,
+                dry_run,
+            } => {
+                let retention_days = retention_days.unwrap_or(DEFAULT_RETENTION_DAYS);
+                if retention_days < MIN_RETENTION_DAYS {
+                    bail!(
+                        "--retention-days debe ser al menos {MIN_RETENTION_DAYS} (recibido {retention_days})"
+                    );
+                }
+                db_maintain(&store, retention_days, dry_run).await?;
+            }
         },
         Command::Projects { cmd } => match cmd {
             ProjectsCommand::Add { name, slug } => project_add(&store, &name, slug).await?,
@@ -743,12 +767,81 @@ fn print_report(report: &CheckReport) {
 /// Cada cuánto se recogen las métricas de proceso (CPU, RSS, fds...).
 const PROCESS_METRICS_INTERVAL: Duration = Duration::from_secs(10);
 
+/// Retención por defecto de `check_results` (días).
+const DEFAULT_RETENTION_DAYS: u32 = 30;
+/// Retención mínima aceptada: menos de un día borraría datos aún útiles.
+const MIN_RETENTION_DAYS: u32 = 1;
+/// Intervalo por defecto entre pasadas de mantenimiento (1 hora).
+const DEFAULT_MAINTENANCE_INTERVAL_SECS: u64 = 3600;
+/// Intervalo mínimo entre pasadas de mantenimiento (60 s).
+const MIN_MAINTENANCE_INTERVAL_SECS: u64 = 60;
+
+/// Configuración del mantenimiento periódico (rollups y retención).
+#[derive(Debug, Clone, Copy)]
+struct MaintenanceConfig {
+    /// Días de `check_results` que se conservan.
+    retention_days: u32,
+    /// Tiempo entre pasadas.
+    interval: Duration,
+}
+
+impl MaintenanceConfig {
+    /// Lee `MONITEX_RETENTION_DAYS` y `MONITEX_MAINTENANCE_INTERVAL_SECS`.
+    ///
+    /// El parseo es estricto a propósito: un valor inválido debe impedir el
+    /// arranque con un mensaje claro, no caer silenciosamente al valor por
+    /// defecto (una retención mal escrita podría purgar de más o no purgar).
+    fn from_env() -> Result<Self, String> {
+        let retention_days = parse_env_u64(
+            "MONITEX_RETENTION_DAYS",
+            u64::from(DEFAULT_RETENTION_DAYS),
+            u64::from(MIN_RETENTION_DAYS),
+            "días",
+        )?;
+        let retention_days = u32::try_from(retention_days)
+            .map_err(|_| "MONITEX_RETENTION_DAYS fuera de rango".to_owned())?;
+        let interval_secs = parse_env_u64(
+            "MONITEX_MAINTENANCE_INTERVAL_SECS",
+            DEFAULT_MAINTENANCE_INTERVAL_SECS,
+            MIN_MAINTENANCE_INTERVAL_SECS,
+            "segundos",
+        )?;
+        Ok(Self {
+            retention_days,
+            interval: Duration::from_secs(interval_secs),
+        })
+    }
+}
+
+/// Lee una variable de entorno numérica con mínimo y mensaje de error claro.
+fn parse_env_u64(name: &str, default: u64, minimum: u64, unit: &str) -> Result<u64, String> {
+    match std::env::var(name) {
+        Ok(raw) => {
+            let value = raw.trim().parse::<u64>().map_err(|_| {
+                format!(
+                    "{name} inválido: «{raw}» (usa un entero en {unit} ≥ {minimum}, p. ej. {default})"
+                )
+            })?;
+            if value < minimum {
+                return Err(format!("{name} inválido: {value} (mínimo {minimum})"));
+            }
+            Ok(value)
+        }
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(format!("{name} no se pudo leer: {error}")),
+    }
+}
+
 async fn run_forever(
     store: &SqliteStore,
     db: &Path,
     secret_key: Option<&Path>,
     bind: &str,
 ) -> Result<()> {
+    // Configuración de mantenimiento: se valida antes de abrir listeners. Si
+    // una variable es inválida el servidor no arranca (fallamos claro).
+    let maintenance = MaintenanceConfig::from_env()
+        .map_err(|error| anyhow::anyhow!("configuración de mantenimiento: {error}"))?;
     let engine = Engine::new(store.clone(), Probes::new(), monitex_core::SystemClock);
     let cipher = load_cipher(db, secret_key)?;
     let worker = OutboxWorker::new(store.clone(), cipher.clone());
@@ -823,6 +916,11 @@ async fn run_forever(
     let monitors = engine.list_checkable().await?;
     let account = store.bootstrap().await?;
     let channels = store.list_channels(account.id).await?.len();
+
+    // Rollups + retención en segundo plano: una pasada inmediata y luego una
+    // por intervalo. Los errores se registran pero nunca tumban el servidor.
+    tokio::spawn(maintenance_loop(store.clone(), maintenance));
+
     if let Some(metrics_address) = metrics_address {
         tracing::info!(
             bind = %metrics_address,
@@ -840,6 +938,8 @@ async fn run_forever(
         monitores = monitors.len(),
         canales = channels,
         api = %address,
+        retention_days = maintenance.retention_days,
+        maintenance_interval_s = maintenance.interval.as_secs(),
         "servidor iniciado; Ctrl-C para detener"
     );
     let server = axum::serve(listener, api).with_graceful_shutdown(async {
@@ -856,6 +956,80 @@ async fn run_forever(
         }
     }
     Ok(())
+}
+
+/// Bucle de mantenimiento: rollups y retención al arrancar y cada intervalo.
+async fn maintenance_loop(store: SqliteStore, config: MaintenanceConfig) {
+    loop {
+        let now = monitex_core::time::unix_ms();
+        match run_maintenance(&store, config.retention_days, now, false).await {
+            Ok(report) => tracing::info!(
+                retention_days = config.retention_days,
+                raw_deleted = report.raw_deleted,
+                rollups_written = report.rollups_written,
+                raw_remaining = report.raw_remaining,
+                db_size_bytes = report.db_size_bytes,
+                wal_size_bytes = report.wal_size_bytes,
+                "mantenimiento: rollups y retención aplicados"
+            ),
+            Err(error) => tracing::warn!(
+                %error,
+                "mantenimiento: la pasada falló; se reintentará en el próximo intervalo"
+            ),
+        }
+        tokio::time::sleep(config.interval).await;
+    }
+}
+
+/// `db maintain`: ejecuta una pasada de mantenimiento desde la CLI.
+async fn db_maintain(store: &SqliteStore, retention_days: u32, dry_run: bool) -> Result<()> {
+    let now = monitex_core::time::unix_ms();
+    let report = run_maintenance(store, retention_days, now, dry_run).await?;
+    println!(
+        "mantenimiento{} · retención {} día(s)",
+        if dry_run {
+            " (dry-run, sin cambios)"
+        } else {
+            ""
+        },
+        retention_days
+    );
+    println!(
+        "check_results: {} fila(s) {} · quedan {}",
+        report.raw_deleted,
+        if dry_run { "a borrar" } else { "borradas" },
+        report.raw_remaining
+    );
+    println!(
+        "rollups: {} fila(s) {}",
+        report.rollups_written,
+        if dry_run {
+            "a escribir"
+        } else {
+            "escritas/actualizadas"
+        }
+    );
+    println!(
+        "base de datos: {} · WAL: {}",
+        human_bytes(report.db_size_bytes),
+        human_bytes(report.wal_size_bytes)
+    );
+    Ok(())
+}
+
+/// Tamaño legible (`850 B`, `12.3 KiB`, `4.5 MiB`).
+fn human_bytes(bytes: i64) -> String {
+    const KIB: f64 = 1024.0;
+    let value = bytes.max(0) as f64;
+    if value < KIB {
+        format!("{} B", bytes.max(0))
+    } else if value < KIB * KIB {
+        format!("{:.1} KiB", value / KIB)
+    } else if value < KIB * KIB * KIB {
+        format!("{:.1} MiB", value / (KIB * KIB))
+    } else {
+        format!("{:.2} GiB", value / (KIB * KIB * KIB))
+    }
 }
 
 async fn health(store: &SqliteStore, db_path: &Path) -> Result<()> {

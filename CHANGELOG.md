@@ -5,6 +5,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (retención, rollups y observabilidad, 0.1.15)
+
+- Mantenimiento automático cada `MONITEX_MAINTENANCE_INTERVAL_SECS` (1 h por
+  defecto): rollups horarios (7 días de crudo) y diarios (365 días), purga de
+  `check_results` con `MONITEX_RETENTION_DAYS` (30 por defecto), purga de
+  rollups vencidos y `wal_checkpoint(TRUNCATE)`.
+- CLI `monitex-server db maintain [--retention-days N] [--dry-run]`.
+- Assets de observabilidad: dashboard Grafana (`deploy/observability/grafana-dashboard.json`),
+  8 reglas Prometheus (`alerts.yml`) y guía de importación.
+- Documentación de retención y observabilidad.
+- Versión 0.1.15 / versionCode 17.
+
 ### Añadido (métricas Prometheus, 0.1.14)
 
 - Endpoint `/metrics` **opt-in** en un listener separado (`127.0.0.1:9100` por

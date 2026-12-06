@@ -1,0 +1,191 @@
+# Reglas de alerta de Prometheus para Monitex.
+#
+# Uso:
+#   1. Copia este archivo a /etc/prometheus/monitex-alerts.yml (o similar).
+#   2. Añádelo a rule_files en prometheus.yml:
+#        rule_files:
+#          - /etc/prometheus/monitex-alerts.yml
+#   3. Valida y recarga:
+#        promtool check rules /etc/prometheus/monitex-alerts.yml
+#        curl -X POST http://127.0.0.1:9090/-/reload
+#
+# Requisitos:
+#   - El job de scrape de Monitex debe llamarse "monitex", porque
+#     MonitexMetricsDown evalúa up{job="monitex"}.
+#   - /metrics debe estar activo (MONITEX_METRICS_ENABLED=true) y Prometheus
+#     debe poder alcanzar el listener (por defecto 127.0.0.1:9100).
+#   - Los umbrales son orientativos para una instancia self-hosted pequeña o
+#     mediana. Ajústalos a tu carga y a tu ventana de tolerancia.
+#   - Este archivo no incluye configuración de Alertmanager: enruta por la
+#     etiqueta severity (critical/warning) y por component.
+#
+# Ver deploy/observability/README.md y docs/guides/observabilidad-grafana.md.
+
+groups:
+  - name: monitex
+    interval: 30s
+    rules:
+      # ------------------------------------------------------------------ #
+      # Disponibilidad del propio endpoint de métricas
+      # ------------------------------------------------------------------ #
+      - alert: MonitexMetricsDown
+        expr: up{job="monitex"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          component: metrics
+        annotations:
+          summary: "Monitex no responde al scrape de métricas"
+          description: >-
+            Prometheus no puede scrapear {{ $labels.instance }} desde hace más
+            de 5 minutos. Comprueba que monitex-server sigue vivo, que
+            MONITEX_METRICS_ENABLED=true y que el listener
+            MONITEX_METRICS_BIND responde en /metrics o /healthz. Si hay token,
+            revisa MONITEX_METRICS_TOKEN_FILE y sus permisos de lectura.
+            Recuerda que /metrics es opt-in desde Monitex 0.1.14.
+
+      # ------------------------------------------------------------------ #
+      # Salud de los chequeos
+      # ------------------------------------------------------------------ #
+      # "Fallo" = cualquier outcome distinto de success (failure, timeout,
+      # connect, dns, tls, invalid_target, unsupported). Si solo te interesa el
+      # label failure, cambia outcome!="success" por outcome="failure".
+      - alert: MonitexChecksFailing
+        expr: >-
+          (
+            sum(rate(monitex_checks_total{outcome!="success"}[5m]))
+            /
+            sum(rate(monitex_checks_total[5m]))
+          ) > 0.5
+          and on() (sum(rate(monitex_checks_total[5m])) > 0)
+        for: 10m
+        labels:
+          severity: critical
+          component: checks
+        annotations:
+          summary: "Más de la mitad de los chequeos de Monitex fallan"
+          description: >-
+            La proporción de chequeos con outcome distinto de success supera
+            el 50 % durante 10 minutos (valor actual:
+            {{ $value | humanizePercentage }}). Revisa conectividad, DNS/TLS,
+            timeouts y la salud de los targets. El ratio incluye timeout,
+            connect, dns, tls, invalid_target, unsupported y failure.
+
+      - alert: MonitexNoSuccessfulChecks
+        expr: >-
+          ((sum(rate(monitex_checks_total{outcome="success"}[15m])) or vector(0)) == 0)
+          and on() (sum(monitex_monitors{status="enabled"}) > 0)
+          and on() (max(monitex_scheduler_monitors) > 0)
+        for: 15m
+        labels:
+          severity: critical
+          component: checks
+        annotations:
+          summary: "Monitex no completa ningún chequeo con éxito"
+          description: >-
+            No hay tasa de chequeos exitosos en los últimos 15 minutos y hay
+            monitores habilitados en la agenda del scheduler (los heartbeat no
+            generan chequeos activos y no cuentan aquí). Puede ser un fallo del
+            scheduler, de la red o de la BD. Comprueba el estado del proceso y
+            las métricas de chequeos (monitex_checks_total) y del scheduler
+            (monitex_scheduler_tick_delay_seconds).
+
+      # ------------------------------------------------------------------ #
+      # Presión del outbox y del scheduler
+      # ------------------------------------------------------------------ #
+      - alert: MonitexOutboxBacklog
+        expr: >-
+          max(monitex_outbox_pending) > 10
+          or
+          max(monitex_outbox_oldest_age_seconds) > 300
+        for: 10m
+        labels:
+          severity: warning
+          component: outbox
+        annotations:
+          summary: "Backlog de notificaciones en Monitex"
+          description: >-
+            Hay más de 10 notificaciones pendientes o la pendiente más antigua
+            supera los 300 segundos (5 minutos) durante 10 minutos. Revisa los
+            canales (Telegram/email/webhook), sus credenciales y que el worker
+            del outbox esté drenando. Los umbrales son orientativos.
+
+      - alert: MonitexSchedulerDelay
+        expr: max(monitex_scheduler_tick_delay_seconds) > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: scheduler
+        annotations:
+          summary: "El scheduler de Monitex va retrasado"
+          description: >-
+            El tick del scheduler lleva más de 5 segundos de retraso durante
+            5 minutos. Suele indicar saturación del host, chequeos lentos que
+            bloquean el bucle o contención de SQLite. Revisa
+            monitex_checks_inflight, la duración p95 de chequeos y
+            monitex_scheduler_missed_ticks_total.
+
+      # ------------------------------------------------------------------ #
+      # Base de datos y proceso
+      # ------------------------------------------------------------------ #
+      # Umbral orientativo: 100 MiB/hora = 104857600 bytes/hora.
+      # deriv() devuelve bytes/segundo; multiplicar por 3600 lo pasa a
+      # bytes/hora. Ajusta el umbral tras medir el crecimiento normal de tu
+      # instancia (retención, rollups, número de monitores y frecuencia).
+      - alert: MonitexDatabaseGrowth
+        expr: max(deriv(monitex_db_size_bytes[1h]) * 3600) > 104857600
+        for: 30m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "La base de datos de Monitex crece más de lo esperado"
+          description: >-
+            El tamaño de la BD crece por encima de 100 MiB/hora durante
+            30 minutos. Revisa retención de check_results, purgas, rollups y
+            el tamaño del WAL. Ajusta el umbral a tu operación: es solo una
+            referencia.
+
+      # RSS del proceso. Umbral orientativo: 512 MiB (536870912 bytes).
+      # Si tu instancia tiene muchos monitores o poca RAM disponible, ajústalo.
+      - alert: MonitexHighMemory
+        expr: process_resident_memory_bytes > 536870912
+        for: 10m
+        labels:
+          severity: warning
+          component: process
+        annotations:
+          summary: "Monitex usa más de 512 MiB de RSS"
+          description: >-
+            El proceso monitex-server en {{ $labels.instance }} mantiene un RSS
+            superior a 512 MiB durante 10 minutos (valor actual:
+            {{ $value }} bytes). Comprueba número de monitores, retención,
+            tamaño de la BD y posibles fugas. Ajusta el umbral si tu instancia
+            es más grande.
+
+      # ------------------------------------------------------------------ #
+      # Notificaciones
+      # ------------------------------------------------------------------ #
+      # Ratio de fallos (fallidos / totales) > 20 % durante 10 minutos.
+      # Se exige que haya envíos para no alertar por división 0/0.
+      # Si prefieres una tasa absoluta en fallos/s, usa como expr:
+      #   sum(rate(monitex_notifications_failed_total[10m])) > 0.2
+      - alert: MonitexNotificationsFailing
+        expr: >-
+          (
+            sum(rate(monitex_notifications_failed_total[10m]))
+            /
+            sum(rate(monitex_notifications_total[10m]))
+          ) > 0.2
+          and on() (sum(rate(monitex_notifications_total[10m])) > 0)
+        for: 10m
+        labels:
+          severity: warning
+          component: notifications
+        annotations:
+          summary: "Fallan más del 20 % de las notificaciones de Monitex"
+          description: >-
+            La proporción de notificaciones fallidas supera el 20 % durante
+            10 minutos (valor actual: {{ $value | humanizePercentage }}).
+            Revisa credenciales y conectividad de Telegram, SMTP y webhooks,
+            y los incidentes que disparan los envíos. El umbral es orientativo.

@@ -8,6 +8,10 @@
 //!
 //! El porqué de SQLite está en `docs/adr/0003-sqlite-primero.md`.
 
+pub mod maintenance;
+
+pub use maintenance::{MaintenanceReport, run_maintenance};
+
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -97,6 +101,23 @@ impl SqliteStore {
     /// Acceso al pool (para herramientas y tests).
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    /// Tamaños reales de la BD: `(archivo principal, WAL)` en bytes.
+    ///
+    /// En una BD en memoria devuelve `(0, 0)`.
+    pub(crate) fn db_sizes(&self) -> (i64, i64) {
+        let Some(path) = self.path.as_deref() else {
+            return (0, 0);
+        };
+        let size = |candidate: &std::path::Path| {
+            std::fs::metadata(candidate)
+                .map(|metadata| metadata.len() as i64)
+                .unwrap_or(0)
+        };
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        (size(path), size(std::path::Path::new(&wal)))
     }
 }
 
@@ -1249,24 +1270,7 @@ impl Store for SqliteStore {
         .map_err(db_error)?;
         let now = SystemClock.now();
         let outbox_oldest_ms = outbox_oldest_at.map(|at| (now - at).max(0));
-        let db_size_bytes = self
-            .path
-            .as_ref()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .map_or(0, |metadata| metadata.len() as i64);
-        let db_wal_bytes = self
-            .path
-            .as_ref()
-            .and_then(|path| {
-                let wal = path.with_extension(format!(
-                    "{} -wal",
-                    path.extension()
-                        .and_then(|ext| ext.to_str())
-                        .unwrap_or("db")
-                ));
-                std::fs::metadata(wal).ok()
-            })
-            .map_or(0, |metadata| metadata.len() as i64);
+        let (db_size_bytes, db_wal_bytes) = self.db_sizes();
         Ok(MetricsSnapshot {
             monitors_total: monitors.0,
             monitors_enabled: monitors.1,
