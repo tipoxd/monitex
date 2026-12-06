@@ -8,7 +8,7 @@ use crate::format::{clock, latency};
 use crate::widgets::{
     ChannelRowAction, channel_row, check_row, incident_row, monitor_card, sparkline,
 };
-use crate::{Action, MonitexApp};
+use crate::{Action, DragState, MonitexApp, PendingMove};
 
 impl MonitexApp {
     pub(crate) fn login_ui(&mut self, ui: &mut Ui<'_>) {
@@ -68,6 +68,10 @@ impl MonitexApp {
         let summary = self.dash.summary.clone();
         let loading = self.dash.loading;
         let banner = self.banner.clone();
+        let collapsed = self.collapsed_projects.clone();
+        let pending_move = self.pending_move.clone();
+        let dragging = self.drag.as_ref().filter(|drag| drag.active).cloned();
+        let previous_rects = self.project_rects.clone();
         let has_projects = summary
             .as_ref()
             .map(|summary| !summary.projects.is_empty())
@@ -78,6 +82,9 @@ impl MonitexApp {
             .map(|session| (session.email.clone(), session.server.clone()))
             .unwrap_or_default();
         let mut action = None;
+        let mut project_rects: Vec<(cpui::Rect, i64)> = Vec::new();
+        let mut pressed_monitor: Option<(i64, i64)> = None;
+        let mut toggle_project: Option<i64> = None;
 
         ui.column().w_fill().h_fill().p(24).gap(14).children(|ui| {
             ui.row().w_fill().items_center().gap(10).children(|ui| {
@@ -147,11 +154,43 @@ impl MonitexApp {
                         .description("Pulsa Actualizar o espera a que cargue el panel.");
                 }
                 Some(summary) => {
+                    if let Some(dragging) = &dragging {
+                        let name = summary
+                            .monitors
+                            .iter()
+                            .find(|monitor| monitor.id == dragging.monitor_id)
+                            .map(|monitor| monitor.name.clone())
+                            .unwrap_or_default();
+                        ui.alert(format!(
+                            "Arrastrando «{name}»: suelta sobre otro proyecto para moverlo"
+                        ))
+                        .warning();
+                    }
+                    if let Some(pending) = &pending_move {
+                        ui.alert(format!(
+                            "El proyecto «{}» quedará vacío y se eliminará al mover el monitor a «{}».",
+                            pending.source_name, pending.target_name
+                        ))
+                        .warning();
+                        ui.row().gap(8).children(|ui| {
+                            if ui
+                                .button("Mover y borrar proyecto")
+                                .small()
+                                .danger()
+                                .clicked()
+                            {
+                                action = Some(Action::ConfirmPendingMove);
+                            }
+                            if ui.button("Cancelar").small().ghost().clicked() {
+                                action = Some(Action::CancelPendingMove);
+                            }
+                        });
+                    }
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::List);
                         ui.text("Monitores por proyecto").text_sm().muted();
                     });
-                    ui.scroll().w_fill().max_h(380).gap(8).children(|ui| {
+                    ui.scroll().w_fill().max_h(440).gap(8).children(|ui| {
                         if summary.monitors.is_empty() {
                             ui.empty("Aún no hay monitores")
                                 .description("Usa «Monitor» para crear el primero.");
@@ -162,24 +201,66 @@ impl MonitexApp {
                                 .iter()
                                 .filter(|monitor| monitor.project_id == project.id)
                                 .collect();
-                            let title = format!(
-                                "{}   ·   {} monitor{}",
-                                project.name,
-                                monitors.len(),
-                                if monitors.len() == 1 { "" } else { "es" }
-                            );
-                            ui.collapsible(title).default_open(true).children(|ui| {
-                                ui.column().w_fill().pl(10).gap(8).children(|ui| {
+                            let is_collapsed = collapsed.contains(&project.id);
+                            let drop_hover = dragging.as_ref().is_some_and(|drag| {
+                                drag.source_project != project.id
+                                    && ui.input().pointer.is_some_and(|point| {
+                                        previous_rects.iter().any(|(rect, id)| {
+                                            *id == project.id && rect_contains(*rect, point)
+                                        })
+                                    })
+                            });
+                            let theme = ui.theme();
+                            let background = if drop_hover {
+                                theme.muted
+                            } else {
+                                theme.surface
+                            };
+                            let (_, response) = ui
+                                .row()
+                                .w_fill()
+                                .p(8)
+                                .gap(8)
+                                .rounded(8)
+                                .bg(background)
+                                .items_center()
+                                .children_with_response(|ui| {
+                                    ui.icon(if is_collapsed {
+                                        IconName::ArrowRight
+                                    } else {
+                                        IconName::ArrowDown
+                                    });
+                                    ui.icon(IconName::Folder);
+                                    ui.text(&project.name);
+                                    ui.badge(format!("{}", monitors.len()));
+                                    if drop_hover {
+                                        ui.text("suelta aquí").text_sm().muted();
+                                    }
+                                    ui.spacer();
+                                });
+                            project_rects.push((response.rect(), project.id));
+                            if response.clicked() && dragging.is_none() {
+                                toggle_project = Some(project.id);
+                            }
+                            if !is_collapsed {
+                                ui.column().w_fill().pl(16).gap(8).children(|ui| {
                                     if monitors.is_empty() {
-                                        ui.text("Sin monitores en este proyecto").text_sm().muted();
+                                        ui.text("Sin monitores en este proyecto")
+                                            .text_sm()
+                                            .muted();
                                     }
                                     for monitor in &monitors {
-                                        if monitor_card(ui, monitor, &project.name, false) {
+                                        let card =
+                                            monitor_card(ui, monitor, &project.name, false);
+                                        if card.open {
                                             action = Some(Action::OpenMonitor(monitor.id));
+                                        }
+                                        if card.response.pressed() {
+                                            pressed_monitor = Some((monitor.id, project.id));
                                         }
                                     }
                                 });
-                            });
+                            }
                         }
                         let orphans: Vec<_> = summary
                             .monitors
@@ -192,17 +273,18 @@ impl MonitexApp {
                             })
                             .collect();
                         if !orphans.is_empty() {
-                            ui.collapsible(format!("Sin proyecto · {}", orphans.len()))
-                                .default_open(true)
-                                .children(|ui| {
-                                    ui.column().w_fill().pl(10).gap(8).children(|ui| {
-                                        for monitor in &orphans {
-                                            if monitor_card(ui, monitor, "—", false) {
-                                                action = Some(Action::OpenMonitor(monitor.id));
-                                            }
-                                        }
-                                    });
-                                });
+                            ui.row().items_center().gap(6).children(|ui| {
+                                ui.icon(IconName::List);
+                                ui.text("Sin proyecto").text_sm().muted();
+                            });
+                            ui.column().w_fill().pl(16).gap(8).children(|ui| {
+                                for monitor in &orphans {
+                                    let card = monitor_card(ui, monitor, "—", false);
+                                    if card.open {
+                                        action = Some(Action::OpenMonitor(monitor.id));
+                                    }
+                                }
+                            });
                         }
                     });
                     if !summary.incidents.is_empty() {
@@ -217,6 +299,92 @@ impl MonitexApp {
             }
         });
 
+        if let Some(id) = toggle_project
+            && !self.collapsed_projects.remove(&id)
+        {
+            self.collapsed_projects.insert(id);
+        }
+        self.project_rects = project_rects;
+
+        // Arrastrar y soltar monitores entre proyectos.
+        let pointer = ui.input().pointer;
+        let (down, released) = (ui.input().down, ui.input().released);
+        if let Some((monitor_id, source_project)) = pressed_monitor
+            && self.drag.is_none()
+        {
+            self.drag = Some(DragState {
+                monitor_id,
+                source_project,
+                start: pointer.unwrap_or((0.0, 0.0)),
+                active: false,
+            });
+        }
+        let mut pending_alert: Option<(String, bool)> = None;
+        if let Some(mut drag) = self.drag.take() {
+            if down {
+                if let Some(point) = pointer
+                    && !drag.active
+                {
+                    let dx = point.0 - drag.start.0;
+                    let dy = point.1 - drag.start.1;
+                    if dx * dx + dy * dy > 36.0 {
+                        drag.active = true;
+                    }
+                }
+                self.drag = Some(drag);
+            } else if drag.active
+                && released
+                && let Some(point) = pointer
+                && let Some((_, target)) = self
+                    .project_rects
+                    .iter()
+                    .find(|(rect, _)| rect_contains(*rect, point))
+                && *target != drag.source_project
+            {
+                let info = self.dash.summary.as_ref().map(|summary| {
+                    let count = summary
+                        .monitors
+                        .iter()
+                        .filter(|monitor| monitor.project_id == drag.source_project)
+                        .count();
+                    let name = |id: i64| {
+                        summary
+                            .projects
+                            .iter()
+                            .find(|project| project.id == id)
+                            .map(|project| project.name.clone())
+                            .unwrap_or_else(|| "—".to_owned())
+                    };
+                    (count, name(drag.source_project), name(*target))
+                });
+                if let Some((source_count, source_name, target_name)) = info {
+                    if source_count <= 1 {
+                        pending_alert = Some((
+                            format!(
+                                "El proyecto «{source_name}» quedará vacío y se eliminará al mover el monitor a «{target_name}»."
+                            ),
+                            false,
+                        ));
+                        self.pending_move = Some(PendingMove {
+                            monitor_id: drag.monitor_id,
+                            source_project: drag.source_project,
+                            target_project: *target,
+                            source_name,
+                            target_name,
+                        });
+                    } else {
+                        self.handle_action(Action::MoveMonitor {
+                            monitor_id: drag.monitor_id,
+                            project_id: *target,
+                            delete_source: None,
+                        });
+                    }
+                }
+            }
+        }
+        if let Some((message, ok)) = pending_alert {
+            self.banner = Some((message, ok));
+        }
         if let Some(action) = action {
             self.handle_action(action);
         }
@@ -785,4 +953,12 @@ fn limit_text(limit: i64) -> String {
     } else {
         limit.to_string()
     }
+}
+
+/// ¿El punto cae dentro del rectángulo?
+fn rect_contains(rect: cpui::Rect, point: (f32, f32)) -> bool {
+    point.0 >= rect.x
+        && point.0 <= rect.x + rect.w
+        && point.1 >= rect.y
+        && point.1 <= rect.y + rect.h
 }

@@ -68,6 +68,18 @@ pub enum Command {
         /// Cambios.
         request: UpdateMonitorRequest,
     },
+    /// Mover un monitor a otro proyecto (y opcionalmente borrar el proyecto que
+    /// queda vacío).
+    MoveMonitor {
+        /// Sesión.
+        session: Session,
+        /// Monitor.
+        monitor_id: i64,
+        /// Proyecto destino.
+        project_id: i64,
+        /// Proyecto origen que quedará vacío (se borra si existe).
+        delete_project: Option<i64>,
+    },
     /// Borrar un monitor.
     DeleteMonitor {
         /// Sesión.
@@ -279,6 +291,7 @@ async fn execute(command: Command) -> Vec<Event> {
             enabled,
         } => {
             let request = UpdateMonitorRequest {
+                project_id: None,
                 name: None,
                 enabled: Some(enabled),
                 interval_s: None,
@@ -302,6 +315,35 @@ async fn execute(command: Command) -> Vec<Event> {
             match api.update_monitor(monitor_id, &request).await {
                 Ok(_) => refresh_dashboard(&api, "cambios guardados").await,
                 Err(error) => vec![Event::Error(format!("no se pudo guardar: {error}"))],
+            }
+        }
+        Command::MoveMonitor {
+            session,
+            monitor_id,
+            project_id,
+            delete_project,
+        } => {
+            let api = client(&session);
+            let request = UpdateMonitorRequest {
+                project_id: Some(project_id),
+                name: None,
+                enabled: None,
+                interval_s: None,
+                timeout_ms: None,
+                retries_down: None,
+                retries_up: None,
+            };
+            match api.update_monitor(monitor_id, &request).await {
+                Ok(_) => {
+                    let mut message = "monitor movido".to_owned();
+                    if let Some(project) = delete_project
+                        && api.delete_project(project).await.is_ok()
+                    {
+                        message = "monitor movido y proyecto vacío eliminado".to_owned();
+                    }
+                    refresh_dashboard(&api, &message).await
+                }
+                Err(error) => vec![Event::Error(format!("no se pudo mover: {error}"))],
             }
         }
         Command::DeleteMonitor {

@@ -1,6 +1,6 @@
 //! Widgets reutilizables (se envuelven aquí para amortiguar cambios de CPUI).
 
-use cpui::{IconName, Rect, Sizing, Ui};
+use cpui::{IconName, Rect, Response, Sizing, Ui};
 use monitex_core::api_types::{ChannelDto, HeartbeatDto, IncidentDto, LastCheckDto, MonitorDto};
 
 use crate::format::{age, clock, duration, latency};
@@ -19,25 +19,53 @@ pub fn status_dot(ui: &mut Ui<'_>, last: Option<&LastCheckDto>) {
         });
 }
 
-/// Tarjeta de un monitor en el dashboard. Devuelve `true` si se pulsó "Detalle".
+/// Resultado de una tarjeta de monitor.
+pub struct MonitorCard {
+    /// Se pulsó "Detalle".
+    pub open: bool,
+    /// Respuesta del contenedor (para detectar el inicio del arrastre).
+    pub response: Response,
+}
+
+impl std::fmt::Debug for MonitorCard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MonitorCard")
+            .field("open", &self.open)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Icono del tipo de página que vigila el monitor.
+pub fn monitor_kind_icon(monitor: &MonitorDto) -> IconName {
+    match monitor.kind.as_str() {
+        "tcp" => IconName::Server,
+        "heartbeat" => IconName::Zap,
+        _ => IconName::Globe,
+    }
+}
+
+/// Tarjeta de un monitor en el dashboard.
 pub fn monitor_card(
     ui: &mut Ui<'_>,
     monitor: &MonitorDto,
     project_name: &str,
     selected: bool,
-) -> bool {
+) -> MonitorCard {
     let theme = ui.theme();
-    let mut open = false;
+    let icon = monitor_kind_icon(monitor);
     let background = if selected { theme.muted } else { theme.surface };
-    ui.row()
+    let (open, response) = ui
+        .row()
         .w_fill()
         .p(12)
         .gap(12)
         .rounded(10)
         .bg(background)
         .items_center()
-        .children(|ui| {
+        .children_with_response(|ui| {
+            let mut open = false;
             status_dot(ui, monitor.last_check.as_ref());
+            ui.icon(icon);
             ui.column().w(Sizing::FILL).gap(2).children(|ui| {
                 ui.text(&monitor.name);
                 ui.text(format_args!(
@@ -67,8 +95,9 @@ pub fn monitor_card(
             {
                 open = true;
             }
+            open
         });
-    open
+    MonitorCard { open, response }
 }
 
 fn badge_monitor(ui: &mut Ui<'_>, monitor: &MonitorDto) {

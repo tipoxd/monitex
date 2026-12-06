@@ -199,6 +199,18 @@ impl Store for SqliteStore {
         })
     }
 
+    async fn delete_project(&self, id: ProjectId) -> Result<(), StorageError> {
+        let result = sqlx::query("DELETE FROM projects WHERE id = ?")
+            .bind(id.as_i64())
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
+
     async fn count_projects(&self, account: AccountId) -> Result<i64, StorageError> {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM projects WHERE account_id = ?")
             .bind(account.as_i64())

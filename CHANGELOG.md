@@ -5,6 +5,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (mover monitores arrastrando)
+
+- Cada monitor muestra el icono de su tipo de página (Globe/Server/Zap).
+- Cabeceras de proyecto plegables con icono, contador y zona de destino del
+  arrastre (`suelta aquí`).
+- Arrastrar y soltar un monitor sobre otro proyecto lo mueve
+  (`PATCH /monitors/{id}` con `project_id`).
+- Si el proyecto de origen se queda sin monitores, aviso + confirmación y
+  borrado del proyecto vacío (`DELETE /projects/{id}`, 409 si tiene monitores).
+- Cliente/worker: `MoveMonitor` + `delete_project`; tests de API para mover y
+  borrar proyectos.
+
 ### Añadido (UI: iconos y proyectos colapsables)
 
 - Icono de página y de acción en dashboard, detalle, canales, login y

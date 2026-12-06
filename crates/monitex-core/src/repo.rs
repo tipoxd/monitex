@@ -81,6 +81,9 @@ pub trait Store: Clone + Send + Sync + 'static {
     /// Cantidad de proyectos de una cuenta (cuotas).
     async fn count_projects(&self, account: AccountId) -> Result<i64, StorageError>;
 
+    /// Borra un proyecto (sus monitores deben haberse movido antes).
+    async fn delete_project(&self, id: ProjectId) -> Result<(), StorageError>;
+
     /// Monitores que cumplen el filtro.
     async fn list_monitors(&self, filter: &MonitorFilter) -> Result<Vec<Monitor>, StorageError>;
 

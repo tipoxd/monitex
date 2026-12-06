@@ -434,6 +434,8 @@ pub struct UpdateChannelRequest {
 /// Petición de actualización parcial de monitor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateMonitorRequest {
+    /// Proyecto al que mover el monitor.
+    pub project_id: Option<i64>,
     /// Nombre.
     pub name: Option<String>,
     /// Activo.

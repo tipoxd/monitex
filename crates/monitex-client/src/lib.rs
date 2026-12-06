@@ -199,6 +199,15 @@ impl Client {
         .await
     }
 
+    /// `DELETE /projects/{id}` (solo si no tiene monitores).
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si el proyecto tiene monitores o no existe.
+    pub async fn delete_project(&self, id: i64) -> Result<(), ClientError> {
+        self.call_empty(Method::DELETE, &format!("/projects/{id}"))
+            .await
+    }
+
     /// `GET /monitors`.
     ///
     /// # Errores
