@@ -20,7 +20,7 @@ use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
 use monitex_core::outbox::{OutboxEntry, OutboxItem, OutboxStatus};
 use monitex_core::plan::Plan;
 use monitex_core::project::{NewProject, Project};
-use monitex_core::repo::{MonitorFilter, StorageError, Store, StoredAuthCode};
+use monitex_core::repo::{MonitorFilter, MonitorStats, StorageError, Store, StoredAuthCode};
 use monitex_core::time::{Timestamp, unix_ms};
 use monitex_core::user::{SessionContext, User};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -1205,6 +1205,87 @@ impl Store for SqliteStore {
                 })
             })
             .collect()
+    }
+
+    async fn monitor_stats(
+        &self,
+        monitor: MonitorId,
+        now: Timestamp,
+    ) -> Result<MonitorStats, StorageError> {
+        let day = 24 * 60 * 60 * 1000_i64;
+        let window = |days: i64| now - days * day;
+        let mut uptimes = [None, None, None];
+        for (index, days) in [1_i64, 7, 30].into_iter().enumerate() {
+            let row = sqlx::query_as::<_, (i64, i64)>(
+                "SELECT COUNT(*), COALESCE(SUM(ok), 0) FROM check_results
+                 WHERE monitor_id = ? AND checked_at >= ?",
+            )
+            .bind(monitor.as_i64())
+            .bind(window(days))
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)?;
+            if row.0 > 0 {
+                uptimes[index] = Some((row.1 as f64 / row.0 as f64) * 100.0);
+            }
+        }
+        let (checks_24h, _) = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT COUNT(*), COALESCE(SUM(ok), 0) FROM check_results
+             WHERE monitor_id = ? AND checked_at >= ?",
+        )
+        .bind(monitor.as_i64())
+        .bind(window(1))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_error)?;
+        let mut latencies: Vec<u32> = sqlx::query_scalar::<_, i64>(
+            "SELECT latency_ms FROM check_results
+             WHERE monitor_id = ? AND checked_at >= ? AND ok = 1
+             ORDER BY latency_ms ASC",
+        )
+        .bind(monitor.as_i64())
+        .bind(window(1))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|value| value.max(0) as u32)
+        .collect();
+        latencies.sort_unstable();
+        let (avg_latency_ms, p95_latency_ms, min_latency_ms, max_latency_ms) =
+            if latencies.is_empty() {
+                (None, None, None, None)
+            } else {
+                let total: u64 = latencies.iter().map(|value| u64::from(*value)).sum();
+                let average = total as f64 / latencies.len() as f64;
+                let index = ((latencies.len() as f64) * 0.95).ceil() as usize;
+                let p95 = latencies[(index.saturating_sub(1)).min(latencies.len() - 1)];
+                (
+                    Some(average),
+                    Some(p95),
+                    Some(latencies[0]),
+                    Some(latencies[latencies.len() - 1]),
+                )
+            };
+        let incidents_30d = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM incidents WHERE monitor_id = ? AND started_at >= ?",
+        )
+        .bind(monitor.as_i64())
+        .bind(window(30))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(MonitorStats {
+            uptime_24h: uptimes[0],
+            uptime_7d: uptimes[1],
+            uptime_30d: uptimes[2],
+            checks_24h,
+            avg_latency_ms,
+            p95_latency_ms,
+            min_latency_ms,
+            max_latency_ms,
+            incidents_30d,
+        })
     }
 
     async fn incidents_for_monitor(

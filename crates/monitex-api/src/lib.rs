@@ -85,6 +85,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/monitors/{id}/icon", get(routes::monitor_icon))
         .route("/api/v1/monitors/{id}/checks", get(routes::monitor_checks))
+        .route("/api/v1/monitors/{id}/stats", get(routes::monitor_stats))
         .route(
             "/api/v1/monitors/{id}/incidents",
             get(routes::monitor_incidents),

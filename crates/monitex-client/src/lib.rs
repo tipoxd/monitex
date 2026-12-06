@@ -11,7 +11,7 @@ use std::time::Duration;
 use monitex_core::api_types::{
     ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest,
     CreateProjectRequest, ForgotPasswordResponse, HealthResponse, HeartbeatDto, IncidentDto,
-    LoginResponse, MeResponse, MonitorDto, OkResponse, PlanInfoDto, ProjectDto,
+    LoginResponse, MeResponse, MonitorDto, MonitorStatsDto, OkResponse, PlanInfoDto, ProjectDto,
     SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse, UpdateMonitorRequest,
 };
 use reqwest::{Method, StatusCode};
@@ -415,6 +415,15 @@ impl Client {
     ///
     /// # Errores
     /// Devuelve [`ClientError`] si el monitor no existe en la cuenta.
+    /// `GET /monitors/{id}/stats`.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si no hay conexión o no autorizado.
+    pub async fn monitor_stats(&self, id: i64) -> Result<MonitorStatsDto, ClientError> {
+        self.call(Method::GET, &format!("/monitors/{id}/stats"), None)
+            .await
+    }
+
     pub async fn monitor_incidents(
         &self,
         id: i64,

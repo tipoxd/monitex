@@ -10,10 +10,10 @@ use monitex_core::api_types::{
     AccountDto, ChangePasswordCodeRequest, ChangePasswordRequest, ChannelDto, CreateChannelRequest,
     CreateMonitorRequest, CreateProjectRequest, ForgotPasswordRequest, ForgotPasswordResponse,
     HealthResponse, HeartbeatDto, IncidentDto, LinkChannelRequest, LoginRequest, LoginResponse,
-    MeResponse, MonitorDto, OkResponse, PlanDto, PlanInfoDto, ProjectDto, ResetPasswordRequest,
-    SecurityInfoResponse, SummaryDto, TwoFactorCodeRequest, TwoFactorDisableRequest,
-    TwoFactorSetupResponse, UpdateChannelRequest, UpdateMonitorRequest, UsageDto, UserDto,
-    incident_dto,
+    MeResponse, MonitorDto, MonitorStatsDto, OkResponse, PlanDto, PlanInfoDto, ProjectDto,
+    ResetPasswordRequest, SecurityInfoResponse, SummaryDto, TwoFactorCodeRequest,
+    TwoFactorDisableRequest, TwoFactorSetupResponse, UpdateChannelRequest, UpdateMonitorRequest,
+    UsageDto, UserDto, incident_dto,
 };
 use monitex_core::channel::{Channel, ChannelConfig, ChannelKind, ChannelSecret, NewChannel};
 use monitex_core::ids::{AccountId, ChannelId, MonitorId, ProjectId};
@@ -432,6 +432,32 @@ pub async fn monitor_checks(
         .heartbeats(monitor.id, clamp_limit(query.limit, 100))
         .await?;
     Ok(Json(checks.iter().map(HeartbeatDto::from).collect()))
+}
+
+/// `GET /api/v1/monitors/{id}/stats`.
+///
+/// Uptime 24 h/7 d/30 d, latencias y incidentes agregados.
+///
+/// # Errores
+/// 404 si el monitor no es de la cuenta.
+pub async fn monitor_stats(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+) -> JsonResult<MonitorStatsDto> {
+    let monitor = owned_monitor(&state, &ctx.account, id).await?;
+    let stats = state.store.monitor_stats(monitor.id, unix_ms()).await?;
+    Ok(Json(MonitorStatsDto {
+        uptime_24h: stats.uptime_24h,
+        uptime_7d: stats.uptime_7d,
+        uptime_30d: stats.uptime_30d,
+        checks_24h: stats.checks_24h,
+        avg_latency_ms: stats.avg_latency_ms,
+        p95_latency_ms: stats.p95_latency_ms,
+        min_latency_ms: stats.min_latency_ms,
+        max_latency_ms: stats.max_latency_ms,
+        incidents_30d: stats.incidents_30d,
+    }))
 }
 
 /// `GET /api/v1/monitors/{id}/incidents`.

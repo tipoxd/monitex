@@ -596,6 +596,7 @@ impl MonitexApp {
         let monitor = self.detail.monitor.clone();
         let checks = self.detail.checks.clone();
         let incidents = self.detail.incidents.clone();
+        let stats = self.detail.stats.clone();
         let loading = self.detail.loading;
         let banner = self.banner.clone();
         let mut action = None;
@@ -683,19 +684,18 @@ impl MonitexApp {
                                 ui.icon(IconName::Monitor);
                             }
                             ui.heading(&monitor.name);
-                            match &monitor.last_check {
-                                Some(check) if check.ok => {
-                                    ui.badge("OK").success();
-                                }
-                                Some(_) => {
-                                    ui.badge("CAÍDO").danger();
-                                }
-                                None => {
-                                    ui.badge("sin datos");
-                                }
-                            }
+                            let failures = checks.iter().take_while(|check| !check.ok).count();
                             if !monitor.enabled {
                                 ui.badge("pausado").warning();
+                            } else if monitor.last_check.is_none() {
+                                ui.badge("sin datos");
+                            } else if failures == 0 {
+                                ui.badge("OK").success();
+                            } else if failures < usize::from(monitor.retries_down) {
+                                ui.badge(format!("fallo {failures}/{}", monitor.retries_down))
+                                    .warning();
+                            } else {
+                                ui.badge("CAÍDO").danger();
                             }
                         });
                         ui.text(format_args!(
@@ -733,10 +733,79 @@ impl MonitexApp {
                                 enabled: !monitor.enabled,
                             });
                         }
+
+                        // Resumen de disponibilidad y latencia.
+                        if let Some(stats) = &stats {
+                            let uptime = |value: Option<f64>| {
+                                value.map_or_else(|| "—".to_owned(), |p| format!("{p:.2} %"))
+                            };
+                            let ms = |value: Option<f64>| {
+                                value.map_or_else(|| "—".to_owned(), |v| format!("{v:.0} ms"))
+                            };
+                            let cards = [
+                                ("Uptime 24 h", uptime(stats.uptime_24h)),
+                                ("Uptime 7 días", uptime(stats.uptime_7d)),
+                                ("Uptime 30 días", uptime(stats.uptime_30d)),
+                                ("Incidentes 30 d", stats.incidents_30d.to_string()),
+                            ];
+                            stat_cards(ui, &cards, narrow, 4);
+                            let detail_cards = [
+                                ("Latencia media", ms(stats.avg_latency_ms)),
+                                (
+                                    "p95",
+                                    stats
+                                        .p95_latency_ms
+                                        .map_or_else(|| "—".to_owned(), |v| format!("{v} ms")),
+                                ),
+                                (
+                                    "Mínima",
+                                    stats
+                                        .min_latency_ms
+                                        .map_or_else(|| "—".to_owned(), |v| format!("{v} ms")),
+                                ),
+                                (
+                                    "Máxima",
+                                    stats
+                                        .max_latency_ms
+                                        .map_or_else(|| "—".to_owned(), |v| format!("{v} ms")),
+                                ),
+                                ("Chequeos 24 h", stats.checks_24h.to_string()),
+                            ];
+                            stat_cards(ui, &detail_cards, narrow, 5);
+                        } else if loading {
+                            ui.row().gap(8).items_center().children(|ui| {
+                                ui.spinner();
+                                ui.text("cargando estadísticas…").text_sm().muted();
+                            });
+                        }
+
                         ui.separator();
-                        ui.text("Latencia · últimos chequeos").text_sm().muted();
+                        ui.text(format_args!(
+                            "Latencia · {} chequeos recientes",
+                            checks.len()
+                        ))
+                        .text_sm()
+                        .muted();
+                        let latency_summary = match &stats {
+                            Some(stats) if stats.avg_latency_ms.is_some() => format!(
+                                "media {:.0} ms · p95 {} ms · mín {} ms · máx {} ms",
+                                stats.avg_latency_ms.unwrap_or_default(),
+                                stats.p95_latency_ms.unwrap_or_default(),
+                                stats.min_latency_ms.unwrap_or_default(),
+                                stats.max_latency_ms.unwrap_or_default()
+                            ),
+                            _ => "sin datos de latencia en 24 h".to_owned(),
+                        };
+                        ui.text(latency_summary).text_sm().muted();
                         sparkline(ui, &checks);
-                        ui.text("Incidentes").text_sm().muted();
+
+                        ui.separator();
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text("Incidentes").text_sm().muted();
+                            if let Some(stats) = &stats {
+                                ui.badge(format!("{} en 30 d", stats.incidents_30d));
+                            }
+                        });
                         if incidents.is_empty() {
                             ui.text("Sin incidentes registrados").text_sm().muted();
                         } else {
@@ -746,6 +815,8 @@ impl MonitexApp {
                                 }
                             });
                         }
+
+                        ui.separator();
                         ui.text("Chequeos recientes").text_sm().muted();
                         if loading {
                             ui.row().gap(8).children(|ui| {
@@ -753,6 +824,12 @@ impl MonitexApp {
                                 ui.text("cargando…").text_sm().muted();
                             });
                         }
+                        ui.row().w_fill().py(2).gap(8).children(|ui| {
+                            ui.text("Estado").text_sm().muted();
+                            ui.text("Hora").text_sm().muted();
+                            ui.text("Latencia").text_sm().muted();
+                            ui.text("Detalle").text_sm().muted();
+                        });
                         ui.scroll().w_fill().h_fill().gap(2).children(|ui| {
                             if checks.is_empty() && !loading {
                                 ui.text("Sin chequeos todavía").text_sm().muted();
@@ -1571,6 +1648,38 @@ impl MonitexApp {
         }
         if let Some(action) = action {
             self.handle_action(action);
+        }
+    }
+}
+
+/// Tarjetas de estadísticas: en fila si hay ancho, apiladas en móvil.
+fn stat_cards(ui: &mut Ui<'_>, cards: &[(&str, String)], narrow: bool, per_row: usize) {
+    if narrow {
+        let gap = 8.0;
+        let width = ((ui.available_width() - gap) / 2.0).max(130.0);
+        for chunk in cards.chunks(2) {
+            ui.row().w_fill().gap(gap).children(|ui| {
+                for (label, value) in chunk {
+                    ui.card().w(width).p(10).gap(2).children(|ui| {
+                        ui.text(*label).text_sm().muted();
+                        ui.text(value);
+                    });
+                }
+            });
+        }
+    } else {
+        let gap = 8.0;
+        let width =
+            ((ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32).max(120.0);
+        for chunk in cards.chunks(per_row) {
+            ui.row().w_fill().gap(gap).children(|ui| {
+                for (label, value) in chunk {
+                    ui.card().w(width).p(10).gap(2).children(|ui| {
+                        ui.text(*label).text_sm().muted();
+                        ui.text(value);
+                    });
+                }
+            });
         }
     }
 }

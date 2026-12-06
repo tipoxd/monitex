@@ -243,6 +243,8 @@ pub enum Event {
         checks: Vec<HeartbeatDto>,
         /// Incidentes.
         incidents: Vec<IncidentDto>,
+        /// Estadísticas agregadas (si se pudieron cargar).
+        stats: Option<monitex_core::api_types::MonitorStatsDto>,
     },
     /// Monitor actualizado (pausa rápida).
     MonitorUpdated(MonitorDto),
@@ -380,11 +382,13 @@ async fn execute(command: Command) -> Vec<Event> {
             let api = client(&session);
             let checks = api.checks(monitor_id, 60).await;
             let incidents = api.monitor_incidents(monitor_id, 20).await;
+            let stats = api.monitor_stats(monitor_id).await.ok();
             match (checks, incidents) {
                 (Ok(checks), Ok(incidents)) => vec![Event::Detail {
                     monitor_id,
                     checks,
                     incidents,
+                    stats,
                 }],
                 (Err(error), _) | (_, Err(error)) => {
                     vec![Event::Error(format!(

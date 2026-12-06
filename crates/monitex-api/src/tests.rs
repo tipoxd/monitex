@@ -838,3 +838,56 @@ async fn flujo_2fa_cambio_de_contrasena_invalida_sesiones() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn estadisticas_del_monitor() {
+    let (app, _store, _account, token) = setup().await;
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(serde_json::json!({ "name": "Stats" }).to_string()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "name": "stats",
+                        "kind": "http",
+                        "target": "https://ejemplo.com",
+                        "interval_s": 60
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let stats: monitex_core::api_types::MonitorStatsDto = json(
+        app.oneshot(authed(
+            "GET",
+            &format!("/api/v1/monitors/{}/stats", monitor.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(stats.checks_24h, 0);
+    assert_eq!(stats.uptime_24h, None);
+    assert_eq!(stats.p95_latency_ms, None);
+    assert_eq!(stats.incidents_30d, 0);
+}

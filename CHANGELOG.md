@@ -5,6 +5,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (detalle de monitor con estadísticas)
+
+- API `GET /monitors/{id}/stats`: uptime 24 h/7 d/30 d, chequeos 24 h,
+  latencia media/p95/mín/máx e incidentes 30 d calculados desde los chequeos.
+- Detalle rediseñado: tarjetas de estadísticas, resumen textual de latencia,
+  gráfica, incidentes con contador y tabla de chequeos con cabeceras.
+- Badge de estado más claro: `OK` / `fallo N/M` (aún sin incidencia) / `CAÍDO`.
+- Responsive: tarjetas en fila en escritorio y 2 columnas en móvil.
+- Accesibilidad: texto para todos los estados, resumen de la gráfica y
+  etiquetas de columna.
+- Versión 0.1.2 para probar el auto-update desde 0.1.1.
+
 ### Añadido (actualizaciones desde GitHub)
 
 - Comprobación de `releases/latest` al arrancar (y cada 6 h), comparación

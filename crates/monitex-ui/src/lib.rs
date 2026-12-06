@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 use cpui::{App, Ui, Waker};
 use monitex_core::api_types::{
     ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest, HeartbeatDto,
-    IncidentDto, MonitorDto, SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse,
-    UpdateMonitorRequest,
+    IncidentDto, MonitorDto, MonitorStatsDto, SecurityInfoResponse, SummaryDto,
+    TwoFactorSetupResponse, UpdateMonitorRequest,
 };
 
 use session::Session;
@@ -244,6 +244,7 @@ pub(crate) struct DetailState {
     pub monitor: Option<MonitorDto>,
     pub checks: Vec<HeartbeatDto>,
     pub incidents: Vec<IncidentDto>,
+    pub stats: Option<MonitorStatsDto>,
     pub loading: bool,
 }
 
@@ -640,10 +641,12 @@ impl MonitexApp {
                 monitor_id,
                 checks,
                 incidents,
+                stats,
             } => {
                 if self.detail.monitor.as_ref().map(|monitor| monitor.id) == Some(monitor_id) {
                     self.detail.checks = checks;
                     self.detail.incidents = incidents;
+                    self.detail.stats = stats;
                 }
                 self.detail.loading = false;
             }

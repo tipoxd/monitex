@@ -15,6 +15,29 @@ use crate::project::{NewProject, Project};
 use crate::time::Timestamp;
 use crate::user::{SessionContext, User};
 
+/// Estadísticas calculadas de un monitor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorStats {
+    /// Uptime 24 h (0–100) o `None` sin datos.
+    pub uptime_24h: Option<f64>,
+    /// Uptime 7 días.
+    pub uptime_7d: Option<f64>,
+    /// Uptime 30 días.
+    pub uptime_30d: Option<f64>,
+    /// Chequeos en 24 h.
+    pub checks_24h: i64,
+    /// Latencia media de chequeos OK en 24 h.
+    pub avg_latency_ms: Option<f64>,
+    /// Latencia p95 en 24 h.
+    pub p95_latency_ms: Option<u32>,
+    /// Latencia mínima en 24 h.
+    pub min_latency_ms: Option<u32>,
+    /// Latencia máxima en 24 h.
+    pub max_latency_ms: Option<u32>,
+    /// Incidentes en 30 días.
+    pub incidents_30d: i64,
+}
+
 /// Código de un solo uso guardado (hash) para recuperar/cambiar contraseña.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredAuthCode {
@@ -370,6 +393,13 @@ pub trait Store: Clone + Send + Sync + 'static {
         monitor: MonitorId,
         limit: u32,
     ) -> Result<Vec<CheckResult>, StorageError>;
+
+    /// Estadísticas agregadas de un monitor (uptime, latencia, incidentes).
+    async fn monitor_stats(
+        &self,
+        monitor: MonitorId,
+        now: Timestamp,
+    ) -> Result<MonitorStats, StorageError>;
 
     /// Incidentes de un monitor concreto.
     async fn incidents_for_monitor(
