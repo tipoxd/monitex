@@ -38,6 +38,27 @@ pub struct MonitorStats {
     pub incidents_30d: i64,
 }
 
+/// Fila del reporte diario (sin el uptime derivado: lo calcula la API).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DailyReportRow {
+    /// Monitor.
+    pub monitor_id: i64,
+    /// Nombre del monitor.
+    pub monitor_name: String,
+    /// Nombre del proyecto.
+    pub project_name: String,
+    /// Inicio del día UTC (ms desde epoch, medianoche).
+    pub day_start: Timestamp,
+    /// Chequeos OK del día.
+    pub checks_up: i64,
+    /// Chequeos fallidos del día.
+    pub checks_down: i64,
+    /// Latencia p50 de los chequeos OK (ms) o `None` sin OK.
+    pub latency_p50_ms: Option<i64>,
+    /// Latencia p95 de los chequeos OK (ms) o `None` sin OK.
+    pub latency_p95_ms: Option<i64>,
+}
+
 /// Snapshot agregado para métricas (sin datos personales).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MetricsSnapshot {
@@ -426,6 +447,18 @@ pub trait Store: Clone + Send + Sync + 'static {
         monitor: MonitorId,
         now: Timestamp,
     ) -> Result<MonitorStats, StorageError>;
+
+    /// Reporte diario de los últimos `days` días UTC de la cuenta.
+    ///
+    /// Los días ya cerrados salen de `rollups` (`granularity = 'day'`); el día
+    /// en curso se calcula con los `check_results` crudos. Las filas van
+    /// ordenadas por `day_start` descendente, proyecto y monitor.
+    async fn daily_report(
+        &self,
+        account_id: AccountId,
+        days: u32,
+        now: Timestamp,
+    ) -> Result<Vec<DailyReportRow>, StorageError>;
 
     /// Incidentes de un monitor concreto.
     async fn incidents_for_monitor(

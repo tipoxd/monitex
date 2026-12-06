@@ -10,9 +10,11 @@ use tower::ServiceExt;
 
 use monitex_core::Store as _;
 use monitex_core::api_types::{
-    ApiErrorBody, ChannelDto, ForgotPasswordResponse, LoginResponse, MeResponse, MonitorDto,
-    OkResponse, PlanInfoDto, ProjectDto, SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse,
+    ApiErrorBody, ChannelDto, DailyReportResponse, ForgotPasswordResponse, LoginResponse,
+    MeResponse, MonitorDto, OkResponse, PlanInfoDto, ProjectDto, SecurityInfoResponse, SummaryDto,
+    TwoFactorSetupResponse,
 };
+use monitex_core::check::{CheckResult, ErrorKind};
 use monitex_core::ids::{AccountId, ChannelId, MonitorId};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
@@ -890,4 +892,142 @@ async fn estadisticas_del_monitor() {
     assert_eq!(stats.uptime_24h, None);
     assert_eq!(stats.p95_latency_ms, None);
     assert_eq!(stats.incidents_30d, 0);
+}
+
+#[tokio::test]
+async fn reporte_diario_protegido_y_valores() {
+    let (app, store, _account, token) = setup().await;
+
+    // Sin token: 401.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/reports/daily?days=30")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // Proyecto y monitor creados por la API.
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(serde_json::json!({ "name": "Reportes" }).to_string()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "name": "reporte",
+                        "kind": "http",
+                        "target": "https://ejemplo.com",
+                        "interval_s": 60
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    // Sin datos: 200, días por defecto 30 y lista vacía.
+    let report: DailyReportResponse = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/reports/daily", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(report.days, 30);
+    assert!(report.rows.is_empty());
+
+    // Chequeos de hoy: 4 OK (p50=20, p95=40) y 1 fallo.
+    let now = monitex_core::time::unix_ms();
+    for latency in [10_u32, 20, 30, 40] {
+        store
+            .insert_check(&CheckResult {
+                monitor_id: MonitorId::new(monitor.id),
+                checked_at: now,
+                ok: true,
+                latency_ms: latency,
+                status_code: Some(200),
+                error_kind: None,
+                tls_days: None,
+            })
+            .await
+            .expect("check ok");
+    }
+    store
+        .insert_check(&CheckResult {
+            monitor_id: MonitorId::new(monitor.id),
+            checked_at: now,
+            ok: false,
+            latency_ms: 99,
+            status_code: None,
+            error_kind: Some(ErrorKind::Timeout),
+            tls_days: None,
+        })
+        .await
+        .expect("check down");
+
+    let response = app
+        .clone()
+        .oneshot(authed("GET", "/api/v1/reports/daily?days=7", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let report: DailyReportResponse = json(response).await;
+    assert_eq!(report.days, 7);
+    assert_eq!(report.rows.len(), 1);
+    let row = &report.rows[0];
+    assert_eq!(row.monitor_id, monitor.id);
+    assert_eq!(row.monitor_name, "reporte");
+    assert_eq!(row.project_name, "Reportes");
+    assert_eq!(row.day_start % 86_400_000, 0);
+    assert!(row.day_start <= now);
+    assert_eq!(row.checks_up, 4);
+    assert_eq!(row.checks_down, 1);
+    let uptime = row.uptime_percent.expect("uptime");
+    assert!((uptime - 80.0).abs() < 1e-9, "uptime = {uptime}");
+    assert_eq!(row.latency_p50_ms, Some(20));
+    assert_eq!(row.latency_p95_ms, Some(40));
+
+    // days fuera de rango se recorta a 1..=365.
+    let report: DailyReportResponse = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/reports/daily?days=0", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(report.days, 1);
+    let report: DailyReportResponse = json(
+        app.oneshot(authed(
+            "GET",
+            "/api/v1/reports/daily?days=9999",
+            &token,
+            None,
+        ))
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(report.days, 365);
+    assert_eq!(report.rows.len(), 1);
 }

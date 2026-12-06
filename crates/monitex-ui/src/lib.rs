@@ -35,9 +35,9 @@ use std::time::{Duration, Instant};
 
 use cpui::{App, Ui, Waker};
 use monitex_core::api_types::{
-    ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest, HeartbeatDto,
-    IncidentDto, MonitorDto, MonitorStatsDto, SecurityInfoResponse, SummaryDto,
-    TwoFactorSetupResponse, UpdateMonitorRequest,
+    ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest,
+    DailyReportRowDto, HeartbeatDto, IncidentDto, MonitorDto, MonitorStatsDto,
+    SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse, UpdateMonitorRequest,
 };
 
 use session::Session;
@@ -59,6 +59,8 @@ pub enum Screen {
     Account,
     /// Canales de notificación.
     Channels,
+    /// Reportes diarios de uptime y latencia.
+    Reports,
     /// Formulario de proyecto.
     ProjectForm,
     /// Formulario de monitor (alta o edición).
@@ -82,6 +84,13 @@ pub(crate) enum Action {
     SubmitLogin,
     Refresh,
     OpenChannels,
+    /// Abrir la pantalla de reportes.
+    OpenReports,
+    /// Cargar el reporte de los últimos `days` días.
+    LoadReports {
+        /// Días del periodo (7, 30 o 90).
+        days: u32,
+    },
     OpenMonitor(i64),
     BackToDashboard,
     ToggleMonitor {
@@ -262,6 +271,27 @@ pub(crate) struct ChannelsState {
     pub pending_delete: Option<i64>,
 }
 
+/// Estado de la pantalla de reportes.
+#[derive(Debug)]
+pub(crate) struct ReportsState {
+    /// Días del periodo seleccionado (7, 30 o 90).
+    pub days: u32,
+    /// Filas del reporte diario.
+    pub rows: Vec<DailyReportRowDto>,
+    /// Hay una carga en curso.
+    pub loading: bool,
+}
+
+impl Default for ReportsState {
+    fn default() -> Self {
+        Self {
+            days: 30,
+            rows: Vec::new(),
+            loading: false,
+        }
+    }
+}
+
 /// Formulario de proyecto.
 #[derive(Debug, Default)]
 pub(crate) struct ProjectFormState {
@@ -418,6 +448,7 @@ pub struct MonitexApp {
     pub(crate) dash: DashboardState,
     pub(crate) detail: DetailState,
     pub(crate) channels: ChannelsState,
+    pub(crate) reports: ReportsState,
     pub(crate) project_form: ProjectFormState,
     pub(crate) monitor_form: MonitorFormState,
     pub(crate) channel_form: ChannelFormState,
@@ -480,6 +511,7 @@ impl MonitexApp {
             dash: DashboardState::default(),
             detail: DetailState::default(),
             channels: ChannelsState::default(),
+            reports: ReportsState::default(),
             project_form: ProjectFormState::default(),
             monitor_form: MonitorFormState::default(),
             channel_form: ChannelFormState::default(),
@@ -576,6 +608,26 @@ impl MonitexApp {
                 digest: None,
             });
             app.update_dialog = true;
+        }
+        // Solo para capturas: pantalla de reportes con datos de ejemplo
+        // (`MONITEX_DEV_REPORTS=loading|empty|1`).
+        #[cfg(debug_assertions)]
+        if let Some(mode) = std::env::var_os("MONITEX_DEV_REPORTS") {
+            app.screen = Screen::Reports;
+            match mode.to_string_lossy().as_ref() {
+                "loading" => {
+                    app.reports.loading = true;
+                    app.reports.rows.clear();
+                }
+                "empty" => {
+                    app.reports.loading = false;
+                    app.reports.rows.clear();
+                }
+                _ => {
+                    app.reports.loading = false;
+                    app.reports.rows = dev_report_rows();
+                }
+            }
         }
         #[cfg(feature = "android-demo")]
         if let (Some(server), Some(email), Some(password)) = (
@@ -699,6 +751,12 @@ impl MonitexApp {
                 self.channels.channels = channels;
                 self.channels.loading = false;
             }
+            Event::DailyReport(response) => {
+                if self.screen == Screen::Reports {
+                    self.reports.rows = response.rows;
+                    self.reports.loading = false;
+                }
+            }
             Event::Feedback { ok, message } => {
                 if ok
                     && self.screen == Screen::Account
@@ -731,6 +789,7 @@ impl MonitexApp {
                 self.dash.loading = false;
                 self.detail.loading = false;
                 self.channels.loading = false;
+                self.reports.loading = false;
                 if message.contains("sesión no válida") {
                     session::clear();
                     self.session = None;
@@ -777,6 +836,7 @@ impl MonitexApp {
                 self.login.error = Some(message);
                 self.account = AccountState::default();
                 self.dash = DashboardState::default();
+                self.reports = ReportsState::default();
                 self.icons.clear();
                 self.icons_loading.clear();
                 self.banner = None;
@@ -843,6 +903,7 @@ impl MonitexApp {
                 }
             }
             "channels" => self.handle_action(Action::OpenChannels),
+            "reports" => self.handle_action(Action::OpenReports),
             "new-monitor" => self.handle_action(Action::NewMonitor),
             "new-channel" => self.handle_action(Action::NewChannel),
             "new-project" => self.handle_action(Action::NewProject),
@@ -872,6 +933,18 @@ impl MonitexApp {
         self.channels.loading = true;
         self.banner = None;
         self.send(Command::LoadChannels { session });
+    }
+
+    fn open_reports(&mut self) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let days = self.reports.days;
+        self.screen = Screen::Reports;
+        self.reports.rows.clear();
+        self.reports.loading = true;
+        self.banner = None;
+        self.send(Command::LoadReports { session, days });
     }
 
     fn open_monitor(&mut self, id: i64) {
@@ -928,6 +1001,16 @@ impl MonitexApp {
             }
             Action::Refresh => self.refresh_dashboard(),
             Action::OpenChannels => self.open_channels(),
+            Action::OpenReports => self.open_reports(),
+            Action::LoadReports { days } => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.reports.days = days;
+                self.reports.loading = true;
+                self.banner = None;
+                self.send(Command::LoadReports { session, days });
+            }
             Action::OpenMonitor(id) => self.open_monitor(id),
             Action::BackToDashboard => {
                 self.screen = Screen::Dashboard;
@@ -1338,6 +1421,7 @@ impl MonitexApp {
                 self.dash = DashboardState::default();
                 self.detail = DetailState::default();
                 self.channels = ChannelsState::default();
+                self.reports = ReportsState::default();
                 self.channels_cache.clear();
                 self.collapsed_projects.clear();
                 self.drag = None;
@@ -1483,6 +1567,7 @@ impl App for MonitexApp {
             Screen::Dashboard => self.dashboard_ui(ui),
             Screen::Detail => self.detail_ui(ui),
             Screen::Channels => self.channels_ui(ui),
+            Screen::Reports => self.reports_ui(ui),
             Screen::ProjectForm => self.project_form_ui(ui),
             Screen::MonitorForm => self.monitor_form_ui(ui),
             Screen::ChannelForm => self.channel_form_ui(ui),
@@ -1496,4 +1581,91 @@ impl App for MonitexApp {
             self.refresh_dashboard();
         }
     }
+}
+
+/// Solo para capturas: filas de ejemplo de la pantalla de reportes.
+#[cfg(debug_assertions)]
+fn dev_report_rows() -> Vec<DailyReportRowDto> {
+    const DAY: i64 = 86_400_000;
+    let today = monitex_core::time::unix_ms().div_euclid(DAY) * DAY;
+    let data = [
+        (
+            1_i64,
+            "api-pagos",
+            "APIs Laravel",
+            today,
+            2_870_i64,
+            10_i64,
+            Some(182_i64),
+            Some(420_i64),
+        ),
+        (
+            2_i64,
+            "web-caida",
+            "APIs Laravel",
+            today,
+            2_880_i64,
+            0_i64,
+            Some(96_i64),
+            Some(210_i64),
+        ),
+        (
+            3_i64,
+            "db-principal",
+            "Infraestructura",
+            today,
+            1_440_i64,
+            0_i64,
+            Some(12_i64),
+            Some(38_i64),
+        ),
+        (
+            1_i64,
+            "api-pagos",
+            "APIs Laravel",
+            today - DAY,
+            2_800_i64,
+            80_i64,
+            Some(210_i64),
+            Some(780_i64),
+        ),
+        (
+            2_i64,
+            "web-caida",
+            "APIs Laravel",
+            today - DAY,
+            2_880_i64,
+            0_i64,
+            None,
+            None,
+        ),
+        (
+            3_i64,
+            "db-principal",
+            "Infraestructura",
+            today - DAY,
+            1_430_i64,
+            10_i64,
+            Some(15_i64),
+            Some(44_i64),
+        ),
+    ];
+    data.into_iter()
+        .map(
+            |(monitor_id, monitor_name, project_name, day_start, up, down, p50, p95)| {
+                let checks = up + down;
+                DailyReportRowDto {
+                    monitor_id,
+                    monitor_name: monitor_name.to_owned(),
+                    project_name: project_name.to_owned(),
+                    day_start,
+                    checks_up: up,
+                    checks_down: down,
+                    uptime_percent: (checks > 0).then(|| up as f64 / checks as f64 * 100.0),
+                    latency_p50_ms: p50,
+                    latency_p95_ms: p95,
+                }
+            },
+        )
+        .collect()
 }

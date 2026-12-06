@@ -25,7 +25,8 @@ use monitex_core::outbox::{OutboxEntry, OutboxItem, OutboxStatus};
 use monitex_core::plan::Plan;
 use monitex_core::project::{NewProject, Project};
 use monitex_core::repo::{
-    MetricsSnapshot, MonitorFilter, MonitorStats, StorageError, Store, StoredAuthCode,
+    DailyReportRow, MetricsSnapshot, MonitorFilter, MonitorStats, StorageError, Store,
+    StoredAuthCode,
 };
 use monitex_core::time::{Clock, SystemClock};
 use monitex_core::time::{Timestamp, unix_ms};
@@ -1419,6 +1420,141 @@ impl Store for SqliteStore {
         .map_err(db_error)?;
         rows.into_iter().map(check_from_row).collect()
     }
+
+    async fn daily_report(
+        &self,
+        account_id: AccountId,
+        days: u32,
+        now: Timestamp,
+    ) -> Result<Vec<DailyReportRow>, StorageError> {
+        const MS_PER_DAY: Timestamp = 86_400_000;
+        let days = days.max(1);
+        let today = now.div_euclid(MS_PER_DAY) * MS_PER_DAY;
+        let tomorrow = today + MS_PER_DAY;
+        let cutoff = today - i64::from(days - 1) * MS_PER_DAY;
+
+        // Días ya cerrados: rollups diarios de la ventana, sin incluir hoy
+        // (hoy se calcula con los chequeos crudos para no duplicar).
+        let rollups = sqlx::query_as::<_, DailyReportRollupRow>(
+            "SELECT r.monitor_id AS monitor_id,
+                    m.name AS monitor_name,
+                    p.name AS project_name,
+                    r.bucket_start AS day_start,
+                    r.checks_up AS checks_up,
+                    r.checks_down AS checks_down,
+                    r.latency_p50 AS latency_p50_ms,
+                    r.latency_p95 AS latency_p95_ms
+             FROM rollups r
+             JOIN monitors m ON m.id = r.monitor_id
+             JOIN projects p ON p.id = m.project_id
+             WHERE m.account_id = ?
+               AND r.granularity = 'day'
+               AND r.bucket_start >= ?
+               AND r.bucket_start < ?
+             ORDER BY r.bucket_start DESC, p.name, m.name",
+        )
+        .bind(account_id.as_i64())
+        .bind(cutoff)
+        .bind(today)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+
+        // Hoy: conteos y percentiles (rango más cercano sobre los OK) desde
+        // `check_results` crudos. El p50/p95 se calcula en SQL con
+        // `ROW_NUMBER()` para no traer todas las latencias a memoria; la
+        // fórmula entera `ceil(n*p)` es `(n*p + 99) / 100`.
+        let today_rows = sqlx::query_as::<_, DailyReportTodayRow>(
+            "WITH today_counts AS (
+                 SELECT c.monitor_id AS monitor_id,
+                        SUM(CASE WHEN c.ok = 1 THEN 1 ELSE 0 END) AS checks_up,
+                        SUM(CASE WHEN c.ok = 0 THEN 1 ELSE 0 END) AS checks_down
+                 FROM check_results c
+                 JOIN monitors m ON m.id = c.monitor_id
+                 WHERE m.account_id = ?
+                   AND c.checked_at >= ?
+                   AND c.checked_at < ?
+                 GROUP BY c.monitor_id
+             ),
+             today_latencies AS (
+                 SELECT c.monitor_id AS monitor_id,
+                        c.latency_ms AS latency_ms,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY c.monitor_id ORDER BY c.latency_ms
+                        ) AS rn,
+                        COUNT(*) OVER (PARTITION BY c.monitor_id) AS total
+                 FROM check_results c
+                 JOIN monitors m ON m.id = c.monitor_id
+                 WHERE m.account_id = ?
+                   AND c.checked_at >= ?
+                   AND c.checked_at < ?
+                   AND c.ok = 1
+             ),
+             today_percentiles AS (
+                 SELECT monitor_id,
+                        MAX(CASE WHEN rn = (total * 50 + 99) / 100
+                                 THEN latency_ms END) AS latency_p50_ms,
+                        MAX(CASE WHEN rn = (total * 95 + 99) / 100
+                                 THEN latency_ms END) AS latency_p95_ms
+                 FROM today_latencies
+                 GROUP BY monitor_id
+             )
+             SELECT tc.monitor_id AS monitor_id,
+                    m.name AS monitor_name,
+                    p.name AS project_name,
+                    tc.checks_up AS checks_up,
+                    tc.checks_down AS checks_down,
+                    tp.latency_p50_ms AS latency_p50_ms,
+                    tp.latency_p95_ms AS latency_p95_ms
+             FROM today_counts tc
+             JOIN monitors m ON m.id = tc.monitor_id
+             JOIN projects p ON p.id = m.project_id
+             LEFT JOIN today_percentiles tp ON tp.monitor_id = tc.monitor_id
+             ORDER BY p.name, m.name",
+        )
+        .bind(account_id.as_i64())
+        .bind(today)
+        .bind(tomorrow)
+        .bind(account_id.as_i64())
+        .bind(today)
+        .bind(tomorrow)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+
+        let mut rows: Vec<DailyReportRow> = rollups
+            .into_iter()
+            .map(|row| DailyReportRow {
+                monitor_id: row.monitor_id,
+                monitor_name: row.monitor_name,
+                project_name: row.project_name,
+                day_start: row.day_start,
+                checks_up: row.checks_up,
+                checks_down: row.checks_down,
+                latency_p50_ms: row.latency_p50_ms,
+                latency_p95_ms: row.latency_p95_ms,
+            })
+            .collect();
+        rows.extend(today_rows.into_iter().map(|row| DailyReportRow {
+            monitor_id: row.monitor_id,
+            monitor_name: row.monitor_name,
+            project_name: row.project_name,
+            day_start: today,
+            checks_up: row.checks_up,
+            checks_down: row.checks_down,
+            latency_p50_ms: row.latency_p50_ms,
+            latency_p95_ms: row.latency_p95_ms,
+        }));
+        rows.sort_by(|left, right| {
+            right
+                .day_start
+                .cmp(&left.day_start)
+                .then_with(|| left.project_name.cmp(&right.project_name))
+                .then_with(|| left.monitor_name.cmp(&right.monitor_name))
+                .then_with(|| left.monitor_id.cmp(&right.monitor_id))
+        });
+        Ok(rows)
+    }
 }
 
 // --------------------------------------------------------------------------
@@ -1595,6 +1731,29 @@ fn check_from_row(row: CheckRow) -> Result<CheckResult, StorageError> {
             .map(|value| u16_field(value, "tls_days"))
             .transpose()?,
     })
+}
+
+#[derive(Debug, FromRow)]
+struct DailyReportRollupRow {
+    monitor_id: i64,
+    monitor_name: String,
+    project_name: String,
+    day_start: i64,
+    checks_up: i64,
+    checks_down: i64,
+    latency_p50_ms: Option<i64>,
+    latency_p95_ms: Option<i64>,
+}
+
+#[derive(Debug, FromRow)]
+struct DailyReportTodayRow {
+    monitor_id: i64,
+    monitor_name: String,
+    project_name: String,
+    checks_up: i64,
+    checks_down: i64,
+    latency_p50_ms: Option<i64>,
+    latency_p95_ms: Option<i64>,
 }
 
 #[derive(Debug, FromRow)]
@@ -1780,6 +1939,58 @@ mod tests {
             })
             .await
             .expect("project")
+    }
+
+    const DAY_MS: i64 = 86_400_000;
+
+    async fn insert_check_at(
+        store: &SqliteStore,
+        monitor: MonitorId,
+        at: Timestamp,
+        ok: bool,
+        latency_ms: u32,
+    ) {
+        store
+            .insert_check(&CheckResult {
+                monitor_id: monitor,
+                checked_at: at,
+                ok,
+                latency_ms,
+                status_code: ok.then_some(200),
+                error_kind: (!ok).then_some(ErrorKind::Timeout),
+                tls_days: None,
+            })
+            .await
+            .expect("insertar chequeo");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_rollup(
+        store: &SqliteStore,
+        monitor: MonitorId,
+        bucket_start: Timestamp,
+        granularity: &str,
+        checks_up: i64,
+        checks_down: i64,
+        latency_p50: Option<i64>,
+        latency_p95: Option<i64>,
+    ) {
+        sqlx::query(
+            "INSERT INTO rollups
+                (monitor_id, bucket_start, granularity, checks_up, checks_down,
+                 latency_p50, latency_p95)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(monitor.as_i64())
+        .bind(bucket_start)
+        .bind(granularity)
+        .bind(checks_up)
+        .bind(checks_down)
+        .bind(latency_p50)
+        .bind(latency_p95)
+        .execute(store.pool())
+        .await
+        .expect("insertar rollup");
     }
 
     #[tokio::test]
@@ -2083,5 +2294,179 @@ mod tests {
             )
             .await;
         assert!(matches!(result, Err(StorageError::InvalidData(_))));
+    }
+
+    #[tokio::test]
+    async fn reporte_diario_usa_rollups_ayer_y_crudo_hoy() {
+        let store = store().await;
+        let account = store.bootstrap().await.expect("account");
+        let project = project(&store, account.id).await;
+        let mut first_new = new_monitor(account.id, project.id, "https://api.ejemplo.com");
+        first_new.name = "api-pagos".into();
+        let first = store.create_monitor(&first_new).await.expect("monitor 1");
+        let mut second_new = new_monitor(account.id, project.id, "https://web.ejemplo.com");
+        second_new.name = "web".into();
+        let second = store.create_monitor(&second_new).await.expect("monitor 2");
+        let mut empty_new = new_monitor(account.id, project.id, "https://vacio.ejemplo.com");
+        empty_new.name = "sin-datos".into();
+        let empty = store.create_monitor(&empty_new).await.expect("monitor 3");
+
+        let now = 300 * DAY_MS + 12 * 3_600_000;
+        let today = 300 * DAY_MS;
+        let yesterday = 299 * DAY_MS;
+
+        // Días cerrados: rollups diarios ayer y fuera de la ventana.
+        insert_rollup(
+            &store,
+            first.id,
+            yesterday,
+            "day",
+            8,
+            2,
+            Some(100),
+            Some(400),
+        )
+        .await;
+        insert_rollup(
+            &store,
+            second.id,
+            yesterday,
+            "day",
+            3,
+            0,
+            Some(40),
+            Some(60),
+        )
+        .await;
+        insert_rollup(
+            &store,
+            first.id,
+            200 * DAY_MS,
+            "day",
+            1,
+            0,
+            Some(10),
+            Some(10),
+        )
+        .await;
+        // Rollup de hoy y horario: no deben entrar en el reporte diario.
+        insert_rollup(&store, first.id, today, "day", 99, 99, Some(1), Some(1)).await;
+        insert_rollup(
+            &store,
+            first.id,
+            today - 3_600_000,
+            "hour",
+            7,
+            7,
+            Some(1),
+            Some(1),
+        )
+        .await;
+
+        // Hoy: monitor 1 con 5 OK (p50=30, p95=50) y 1 fallo.
+        for (index, latency) in [10_u32, 20, 30, 40, 50].into_iter().enumerate() {
+            insert_check_at(
+                &store,
+                first.id,
+                today + 3_600_000 + index as i64,
+                true,
+                latency,
+            )
+            .await;
+        }
+        insert_check_at(&store, first.id, today + 2 * 3_600_000, false, 90).await;
+        // Hoy: monitor 2 solo con fallos → p50/p95 NULL.
+        insert_check_at(&store, second.id, today + 3_600_000, false, 70).await;
+        insert_check_at(&store, second.id, today + 3_600_000 + 1, false, 80).await;
+
+        // Otra cuenta con datos: el reporte es multi-tenant.
+        let other = sqlx::query(
+            "INSERT INTO accounts (name, slug, plan_code, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind("Otra")
+        .bind("otra")
+        .bind(Plan::SELFHOSTED)
+        .bind(now)
+        .execute(store.pool())
+        .await
+        .expect("otra cuenta")
+        .last_insert_rowid();
+        let other_account = AccountId::new(other);
+        let other_project = store
+            .create_project(&NewProject {
+                account_id: other_account,
+                name: "Otra".into(),
+                slug: "otra".into(),
+                color: None,
+            })
+            .await
+            .expect("otro proyecto");
+        let other_monitor = store
+            .create_monitor(&new_monitor(
+                other_account,
+                other_project.id,
+                "https://otra.ejemplo.com",
+            ))
+            .await
+            .expect("otro monitor");
+        insert_rollup(
+            &store,
+            other_monitor.id,
+            yesterday,
+            "day",
+            5,
+            0,
+            Some(1),
+            Some(1),
+        )
+        .await;
+        insert_check_at(&store, other_monitor.id, today + 60_000, true, 5).await;
+
+        let rows = store
+            .daily_report(account.id, 2, now)
+            .await
+            .expect("reporte");
+        assert_eq!(rows.len(), 4, "2 filas de hoy + 2 de ayer: {rows:?}");
+        // Hoy primero; dentro del día, proyecto y nombre.
+        assert_eq!(rows[0].monitor_id, first.id.as_i64());
+        assert_eq!(rows[0].day_start, today);
+        assert_eq!(rows[0].project_name, "APIs Laravel");
+        assert_eq!(rows[0].monitor_name, "api-pagos");
+        assert_eq!(rows[0].checks_up, 5);
+        assert_eq!(rows[0].checks_down, 1);
+        assert_eq!(rows[0].latency_p50_ms, Some(30));
+        assert_eq!(rows[0].latency_p95_ms, Some(50));
+
+        assert_eq!(rows[1].monitor_id, second.id.as_i64());
+        assert_eq!(rows[1].day_start, today);
+        assert_eq!(rows[1].checks_up, 0);
+        assert_eq!(rows[1].checks_down, 2);
+        assert_eq!(rows[1].latency_p50_ms, None);
+        assert_eq!(rows[1].latency_p95_ms, None);
+
+        // Ayer sale de los rollups tal cual.
+        assert_eq!(rows[2].monitor_id, first.id.as_i64());
+        assert_eq!(rows[2].day_start, yesterday);
+        assert_eq!(rows[2].checks_up, 8);
+        assert_eq!(rows[2].checks_down, 2);
+        assert_eq!(rows[2].latency_p50_ms, Some(100));
+        assert_eq!(rows[2].latency_p95_ms, Some(400));
+        assert_eq!(rows[3].monitor_id, second.id.as_i64());
+        assert_eq!(rows[3].day_start, yesterday);
+        assert_eq!(rows[3].checks_up, 3);
+        assert_eq!(rows[3].latency_p50_ms, Some(40));
+
+        // Rollups fuera de ventana, monitores sin datos y otra cuenta quedan fuera.
+        assert!(rows.iter().all(|row| row.day_start >= yesterday));
+        assert!(rows.iter().all(|row| row.monitor_id != empty.id.as_i64()));
+        assert!(
+            rows.iter()
+                .all(|row| row.monitor_id != other_monitor.id.as_i64())
+        );
+
+        // days=1 deja solo el día en curso.
+        let only_today = store.daily_report(account.id, 1, now).await.expect("hoy");
+        assert_eq!(only_today.len(), 2);
+        assert!(only_today.iter().all(|row| row.day_start == today));
     }
 }

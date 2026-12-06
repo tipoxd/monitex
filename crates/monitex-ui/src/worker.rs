@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use cpui::Waker;
 use monitex_client::Client;
 use monitex_core::api_types::{
-    ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest, HeartbeatDto,
-    IncidentDto, MonitorDto, SummaryDto, UpdateMonitorRequest,
+    ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest,
+    DailyReportResponse, HeartbeatDto, IncidentDto, MonitorDto, SummaryDto, UpdateMonitorRequest,
 };
 
 use crate::session::Session;
@@ -50,6 +50,13 @@ pub enum Command {
         session: Session,
         /// Monitor.
         monitor_id: i64,
+    },
+    /// Cargar el reporte diario de los últimos `days` días.
+    LoadReports {
+        /// Sesión.
+        session: Session,
+        /// Días del periodo.
+        days: u32,
     },
     /// Activar o pausar un monitor.
     ToggleMonitor {
@@ -257,6 +264,8 @@ pub enum Event {
     },
     /// Canales cargados.
     Channels(Vec<ChannelDto>),
+    /// Reporte diario cargado.
+    DailyReport(DailyReportResponse),
     /// Mensaje de resultado para mostrar.
     Feedback {
         /// ¿Fue bien?
@@ -397,6 +406,12 @@ async fn execute(command: Command) -> Vec<Event> {
                 }
             }
         }
+        Command::LoadReports { session, days } => match client(&session).daily_report(days).await {
+            Ok(report) => vec![Event::DailyReport(report)],
+            Err(error) => vec![Event::Error(format!(
+                "no se pudo cargar el reporte: {error}"
+            ))],
+        },
         Command::ToggleMonitor {
             session,
             monitor_id,

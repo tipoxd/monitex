@@ -10,6 +10,7 @@
 //!     --name api-pagos --url https://api.ejemplo.com/health
 //! monitex-server --db ./monitex.db check
 //! monitex-server --db ./monitex.db db maintain --retention-days 30 --dry-run
+//! monitex-server --db ./monitex.db db report --days 30 --json
 //! monitex-server --db ./monitex.db run
 //! ```
 
@@ -20,6 +21,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use monitex_api::AppState;
 use monitex_api::metrics::MetricsConfig;
+use monitex_core::api_types::{DailyReportResponse, DailyReportRowDto};
 use monitex_core::channel::{ChannelConfig, ChannelSecret, NewChannel, TlsMode};
 use monitex_core::ids::ChannelId;
 use monitex_core::monitor::{HttpMethod, MonitorKind, NewMonitor};
@@ -268,6 +270,15 @@ enum DbCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Muestra el reporte diario de uptime y latencias.
+    Report {
+        /// Días a incluir (1..=365, por defecto 30).
+        #[arg(long, default_value_t = DEFAULT_REPORT_DAYS)]
+        days: u32,
+        /// Imprime el JSON de `DailyReportResponse` en vez de la tabla.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -373,6 +384,14 @@ async fn main() -> Result<()> {
                     );
                 }
                 db_maintain(&store, retention_days, dry_run).await?;
+            }
+            DbCommand::Report { days, json } => {
+                if !(MIN_REPORT_DAYS..=MAX_REPORT_DAYS).contains(&days) {
+                    bail!(
+                        "--days debe estar entre {MIN_REPORT_DAYS} y {MAX_REPORT_DAYS} (recibido {days})"
+                    );
+                }
+                db_report(&store, days, json).await?;
             }
         },
         Command::Projects { cmd } => match cmd {
@@ -775,6 +794,12 @@ const MIN_RETENTION_DAYS: u32 = 1;
 const DEFAULT_MAINTENANCE_INTERVAL_SECS: u64 = 3600;
 /// Intervalo mínimo entre pasadas de mantenimiento (60 s).
 const MIN_MAINTENANCE_INTERVAL_SECS: u64 = 60;
+/// Días por defecto del reporte diario.
+const DEFAULT_REPORT_DAYS: u32 = 30;
+/// Mínimo de días del reporte diario.
+const MIN_REPORT_DAYS: u32 = 1;
+/// Máximo de días del reporte diario (coincide con el endpoint HTTP).
+const MAX_REPORT_DAYS: u32 = 365;
 
 /// Configuración del mantenimiento periódico (rollups y retención).
 #[derive(Debug, Clone, Copy)]
@@ -1014,6 +1039,81 @@ async fn db_maintain(store: &SqliteStore, retention_days: u32, dry_run: bool) ->
         human_bytes(report.db_size_bytes),
         human_bytes(report.wal_size_bytes)
     );
+    Ok(())
+}
+
+/// `db report`: reporte diario de uptime y latencias de la cuenta local.
+async fn db_report(store: &SqliteStore, days: u32, json: bool) -> Result<()> {
+    let account = store.bootstrap().await?;
+    let rows = store
+        .daily_report(account.id, days, monitex_core::time::unix_ms())
+        .await?;
+    let rows: Vec<DailyReportRowDto> = rows
+        .iter()
+        .map(|row| {
+            let total = row.checks_up + row.checks_down;
+            DailyReportRowDto {
+                monitor_id: row.monitor_id,
+                monitor_name: row.monitor_name.clone(),
+                project_name: row.project_name.clone(),
+                day_start: row.day_start,
+                checks_up: row.checks_up,
+                checks_down: row.checks_down,
+                uptime_percent: (total > 0).then(|| (row.checks_up as f64 / total as f64) * 100.0),
+                latency_p50_ms: row.latency_p50_ms,
+                latency_p95_ms: row.latency_p95_ms,
+            }
+        })
+        .collect();
+    let report = DailyReportResponse { days, rows };
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if report.rows.is_empty() {
+        println!("no hay datos para el reporte de los últimos {days} día(s)");
+        println!(
+            "los días cerrados salen de los rollups (ejecuta `db maintain`) y el día en curso de los chequeos crudos"
+        );
+        return Ok(());
+    }
+
+    println!(
+        "reporte diario · {days} día(s) · cuenta #{} {}",
+        account.id, account.name
+    );
+    println!(
+        "{:<10} {:<20} {:<20} {:>8} {:>6} {:>6} {:>8} {:>8}",
+        "FECHA UTC", "PROYECTO", "MONITOR", "UPTIME", "UP", "DOWN", "P50", "P95"
+    );
+    for row in &report.rows {
+        let formatted = format_timestamp(row.day_start);
+        let date = formatted.get(..10).unwrap_or(&formatted);
+        let uptime = row
+            .uptime_percent
+            .map(|value| format!("{value:.2}%"))
+            .unwrap_or_else(|| "-".to_owned());
+        let p50 = row
+            .latency_p50_ms
+            .map(|value| format!("{value} ms"))
+            .unwrap_or_else(|| "-".to_owned());
+        let p95 = row
+            .latency_p95_ms
+            .map(|value| format!("{value} ms"))
+            .unwrap_or_else(|| "-".to_owned());
+        println!(
+            "{:<10} {:<20} {:<20} {:>8} {:>6} {:>6} {:>8} {:>8}",
+            date,
+            row.project_name,
+            row.monitor_name,
+            uptime,
+            row.checks_up,
+            row.checks_down,
+            p50,
+            p95
+        );
+    }
     Ok(())
 }
 

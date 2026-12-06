@@ -491,6 +491,38 @@ pub struct MonitorStatsDto {
     pub incidents_30d: i64,
 }
 
+/// Fila del reporte diario: un monitor en un día UTC.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DailyReportRowDto {
+    /// Monitor.
+    pub monitor_id: i64,
+    /// Nombre del monitor.
+    pub monitor_name: String,
+    /// Nombre del proyecto.
+    pub project_name: String,
+    /// Inicio del día UTC (ms desde epoch, medianoche).
+    pub day_start: i64,
+    /// Chequeos OK del día.
+    pub checks_up: i64,
+    /// Chequeos fallidos del día.
+    pub checks_down: i64,
+    /// Uptime del día (0–100) o `None` sin chequeos.
+    pub uptime_percent: Option<f64>,
+    /// Latencia p50 de los chequeos OK (ms) o `None` sin OK.
+    pub latency_p50_ms: Option<i64>,
+    /// Latencia p95 de los chequeos OK (ms) o `None` sin OK.
+    pub latency_p95_ms: Option<i64>,
+}
+
+/// Respuesta de `GET /api/v1/reports/daily`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DailyReportResponse {
+    /// Días solicitados (ya recortados a 1..=365).
+    pub days: u32,
+    /// Filas del reporte, ordenadas por día descendente, proyecto y monitor.
+    pub rows: Vec<DailyReportRowDto>,
+}
+
 /// Heartbeat para la gráfica del monitor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeartbeatDto {

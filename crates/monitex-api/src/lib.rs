@@ -93,6 +93,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/monitors/{id}/channels", post(routes::link_channel))
         .route("/api/v1/incidents", get(routes::list_incidents))
+        .route("/api/v1/reports/daily", get(routes::daily_report))
         .route(
             "/api/v1/channels",
             get(routes::list_channels).post(routes::create_channel),

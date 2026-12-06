@@ -32,6 +32,20 @@ pub fn datetime(ts: i64) -> String {
     }
 }
 
+/// Fecha UTC `YYYY-MM-DD` de un instante en ms.
+pub fn date(ts: i64) -> String {
+    let seconds = ts.div_euclid(1_000);
+    match time::OffsetDateTime::from_unix_timestamp(seconds) {
+        Ok(value) => format!(
+            "{:04}-{:02}-{:02}",
+            value.year(),
+            u8::from(value.month()),
+            value.day()
+        ),
+        Err(_) => "—".to_owned(),
+    }
+}
+
 /// Antigüedad legible: `hace 12 s`, `hace 3 min`, `hace 2 h`.
 pub fn age(ts: i64) -> String {
     let delta = (unix_ms() - ts).max(0);
@@ -72,5 +86,7 @@ mod tests {
         assert_eq!(latency(1_500), "1.50 s");
         assert!(duration(462_000).contains("7 min"));
         assert!(datetime(0).starts_with("1970-01-01"));
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(86_400_000), "1970-01-02");
     }
 }

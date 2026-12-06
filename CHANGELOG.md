@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (reportes nativos, 0.1.16)
+
+- `GET /api/v1/reports/daily?days=30` protegido: uptime, up/down, p50/p95 por
+  monitor y día UTC, con rollups para días cerrados y crudo para hoy.
+- CLI `monitex-server db report [--days N] [--json]`.
+- Pantalla **Reportes** en la app (menú Más): selector 7/30/90 días, resumen del
+  periodo, tabla por día en escritorio y tarjetas en móvil.
+- Documentación de reportes y tests de store/API/UI.
+- Versión 0.1.16 / versionCode 18.
+
 ### Añadido (retención, rollups y observabilidad, 0.1.15)
 
 - Mantenimiento automático cada `MONITEX_MAINTENANCE_INTERVAL_SECS` (1 h por

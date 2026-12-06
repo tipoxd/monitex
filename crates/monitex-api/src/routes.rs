@@ -8,18 +8,19 @@ use serde::Deserialize;
 
 use monitex_core::api_types::{
     AccountDto, ChangePasswordCodeRequest, ChangePasswordRequest, ChannelDto, CreateChannelRequest,
-    CreateMonitorRequest, CreateProjectRequest, ForgotPasswordRequest, ForgotPasswordResponse,
-    HealthResponse, HeartbeatDto, IncidentDto, LinkChannelRequest, LoginRequest, LoginResponse,
-    MeResponse, MonitorDto, MonitorStatsDto, OkResponse, PlanDto, PlanInfoDto, ProjectDto,
-    ResetPasswordRequest, SecurityInfoResponse, SummaryDto, TwoFactorCodeRequest,
-    TwoFactorDisableRequest, TwoFactorSetupResponse, UpdateChannelRequest, UpdateMonitorRequest,
-    UsageDto, UserDto, incident_dto,
+    CreateMonitorRequest, CreateProjectRequest, DailyReportResponse, DailyReportRowDto,
+    ForgotPasswordRequest, ForgotPasswordResponse, HealthResponse, HeartbeatDto, IncidentDto,
+    LinkChannelRequest, LoginRequest, LoginResponse, MeResponse, MonitorDto, MonitorStatsDto,
+    OkResponse, PlanDto, PlanInfoDto, ProjectDto, ResetPasswordRequest, SecurityInfoResponse,
+    SummaryDto, TwoFactorCodeRequest, TwoFactorDisableRequest, TwoFactorSetupResponse,
+    UpdateChannelRequest, UpdateMonitorRequest, UsageDto, UserDto, incident_dto,
 };
 use monitex_core::channel::{Channel, ChannelConfig, ChannelKind, ChannelSecret, NewChannel};
 use monitex_core::ids::{AccountId, ChannelId, MonitorId, ProjectId};
 use monitex_core::incident::IncidentSummary;
 use monitex_core::monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor};
 use monitex_core::project::NewProject;
+use monitex_core::repo::DailyReportRow;
 use monitex_core::time::unix_ms;
 use monitex_core::{Account, BRANDING, MonitorFilter, Store, VERSION, render_test, slugify};
 
@@ -35,6 +36,17 @@ type JsonResult<T> = Result<Json<T>, ApiError>;
 
 /// Límite máximo de registros que devuelve un listado.
 const MAX_LIMIT: u32 = 500;
+/// Días por defecto del reporte diario.
+const DEFAULT_REPORT_DAYS: u32 = 30;
+/// Días máximos del reporte diario.
+const MAX_REPORT_DAYS: u32 = 365;
+
+#[derive(Debug, Deserialize)]
+/// Query de `GET /api/v1/reports/daily`.
+pub struct DailyReportQuery {
+    /// Días a incluir (1..=365, defecto 30).
+    pub days: Option<u32>,
+}
 
 #[derive(Debug, Deserialize)]
 /// Query de `GET /api/v1/monitors`.
@@ -458,6 +470,48 @@ pub async fn monitor_stats(
         max_latency_ms: stats.max_latency_ms,
         incidents_30d: stats.incidents_30d,
     }))
+}
+
+/// `GET /api/v1/reports/daily?days=30`.
+///
+/// Reporte diario de los monitores de la cuenta. Los días anteriores a hoy
+/// salen de los rollups diarios y el día en curso de los chequeos crudos. El
+/// uptime se calcula aquí a partir de los conteos.
+///
+/// # Errores
+/// 500 si falla la BD.
+pub async fn daily_report(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Query(query): Query<DailyReportQuery>,
+) -> JsonResult<DailyReportResponse> {
+    let days = query
+        .days
+        .unwrap_or(DEFAULT_REPORT_DAYS)
+        .clamp(1, MAX_REPORT_DAYS);
+    let rows = state
+        .store
+        .daily_report(ctx.account.id, days, unix_ms())
+        .await?;
+    Ok(Json(DailyReportResponse {
+        days,
+        rows: rows.iter().map(daily_report_row_dto).collect(),
+    }))
+}
+
+fn daily_report_row_dto(row: &DailyReportRow) -> DailyReportRowDto {
+    let total = row.checks_up + row.checks_down;
+    DailyReportRowDto {
+        monitor_id: row.monitor_id,
+        monitor_name: row.monitor_name.clone(),
+        project_name: row.project_name.clone(),
+        day_start: row.day_start,
+        checks_up: row.checks_up,
+        checks_down: row.checks_down,
+        uptime_percent: (total > 0).then(|| (row.checks_up as f64 / total as f64) * 100.0),
+        latency_p50_ms: row.latency_p50_ms,
+        latency_p95_ms: row.latency_p95_ms,
+    }
 }
 
 /// `GET /api/v1/monitors/{id}/incidents`.

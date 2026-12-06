@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use monitex_core::api_types::{
     ChangePasswordRequest, ChannelDto, CreateChannelRequest, CreateMonitorRequest,
-    CreateProjectRequest, ForgotPasswordResponse, HealthResponse, HeartbeatDto, IncidentDto,
-    LoginResponse, MeResponse, MonitorDto, MonitorStatsDto, OkResponse, PlanInfoDto, ProjectDto,
-    SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse, UpdateMonitorRequest,
+    CreateProjectRequest, DailyReportResponse, ForgotPasswordResponse, HealthResponse,
+    HeartbeatDto, IncidentDto, LoginResponse, MeResponse, MonitorDto, MonitorStatsDto, OkResponse,
+    PlanInfoDto, ProjectDto, SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse,
+    UpdateMonitorRequest,
 };
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -435,6 +436,18 @@ impl Client {
             None,
         )
         .await
+    }
+
+    /// `GET /reports/daily?days=N`.
+    ///
+    /// Reporte diario de la cuenta autenticada. `days` se recorta en el
+    /// servidor a `1..=365` (por defecto 30).
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si la sesión no es válida.
+    pub async fn daily_report(&self, days: u32) -> Result<DailyReportResponse, ClientError> {
+        self.call(Method::GET, &format!("/reports/daily?days={days}"), None)
+            .await
     }
 
     /// `GET /incidents`.

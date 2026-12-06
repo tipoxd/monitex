@@ -1,12 +1,14 @@
 //! Pantallas de la app. Cada método se llama desde `MonitexApp::ui`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use cpui::{IconName, Ui};
 use monitex_core::BRANDING;
-use monitex_core::api_types::{MonitorDto, PlanInfoDto};
+use monitex_core::api_types::{DailyReportRowDto, MonitorDto, PlanInfoDto};
 
-use crate::format::{clock, latency};
+use crate::format::{clock, date, latency};
 use crate::widgets::{
-    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, qr_code,
+    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, qr_code, skeleton,
     skeleton_channels, skeleton_dashboard, skeleton_detail, sparkline,
 };
 use crate::{Action, DragState, MonitexApp, PendingMove, PendingProjectDelete, ServerMode};
@@ -201,6 +203,9 @@ impl MonitexApp {
                         if ui.menu_item("Nuevo proyecto").clicked() {
                             action = Some(Action::NewProject);
                         }
+                        if ui.menu_item("Reportes").clicked() {
+                            action = Some(Action::OpenReports);
+                        }
                         if ui.menu_item("Cuenta").clicked() {
                             action = Some(Action::OpenAccount);
                         }
@@ -244,6 +249,9 @@ impl MonitexApp {
                     ui.dropdown_menu(&more).children(|ui| {
                         if ui.menu_item("Nuevo proyecto").clicked() {
                             action = Some(Action::NewProject);
+                        }
+                        if ui.menu_item("Reportes").clicked() {
+                            action = Some(Action::OpenReports);
                         }
                         if ui.menu_item("Cuenta").clicked() {
                             action = Some(Action::OpenAccount);
@@ -993,6 +1001,123 @@ impl MonitexApp {
         }
     }
 
+    /// Reportes diarios de uptime y latencia agrupados por día UTC.
+    pub(crate) fn reports_ui(&mut self, ui: &mut Ui<'_>) {
+        let rows = self.reports.rows.clone();
+        let loading = self.reports.loading;
+        let banner = self.banner.clone();
+        let mut days = self.reports.days;
+        let requested = days;
+        let mut action = None;
+        let narrow = ui.available_width() < 620.0;
+        let totals = report_totals(&rows);
+
+        ui.column()
+            .w_fill()
+            .h_fill()
+            .p(if narrow { 14 } else { 24 })
+            .gap(if narrow { 10 } else { 14 })
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if narrow {
+                        if ui
+                            .button("Panel")
+                            .small()
+                            .ghost()
+                            .icon_only()
+                            .tooltip("Volver al panel")
+                            .icon(IconName::ArrowLeft)
+                            .clicked()
+                        {
+                            action = Some(Action::BackToDashboard);
+                        }
+                    } else if ui
+                        .button("Panel")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked()
+                    {
+                        action = Some(Action::BackToDashboard);
+                    }
+                    ui.icon(IconName::Table);
+                    ui.heading("Reportes");
+                    ui.spacer();
+                    if !narrow {
+                        reports_period_tabs(ui, &mut days);
+                    }
+                    let refresh = if narrow {
+                        ui.button("Actualizar")
+                            .small()
+                            .icon_only()
+                            .tooltip("Actualizar reporte")
+                            .icon(IconName::Refresh)
+                    } else {
+                        ui.button("Actualizar").small().icon(IconName::Refresh)
+                    };
+                    if refresh.loading(loading).disabled(loading).clicked() {
+                        action = Some(Action::LoadReports { days });
+                    }
+                });
+                if narrow {
+                    reports_period_tabs(ui, &mut days);
+                }
+                show_banner(ui, &banner);
+
+                if loading && rows.is_empty() {
+                    reports_skeleton(ui);
+                } else if rows.is_empty() {
+                    ui.empty("Sin datos para este periodo").description(
+                        "Prueba con otro periodo o pulsa «Actualizar» cuando el servidor tenga datos.",
+                    );
+                } else {
+                    if loading {
+                        ui.row().items_center().gap(8).children(|ui| {
+                            ui.spinner();
+                            ui.text("actualizando reporte…").text_sm().muted();
+                        });
+                    }
+                    let uptime = totals
+                        .uptime
+                        .map_or_else(|| "sin datos".to_owned(), |value| format!("{value:.2} %"));
+                    let cards = [
+                        ("Uptime del periodo", uptime),
+                        ("Monitores", totals.monitors.to_string()),
+                        ("Días con datos", totals.days.to_string()),
+                        ("Chequeos", totals.checks.to_string()),
+                    ];
+                    stat_cards(ui, &cards, narrow, 4);
+                    if !narrow {
+                        reports_header_row(ui);
+                    }
+                    ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                        for (day_start, day_rows) in report_days(&rows) {
+                            reports_day_header(ui, day_start, &day_rows);
+                            if narrow {
+                                ui.column().w_fill().gap(8).children(|ui| {
+                                    for row in &day_rows {
+                                        report_card(ui, row);
+                                    }
+                                });
+                            } else {
+                                for row in &day_rows {
+                                    report_row(ui, row);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+
+        // Cambiar de periodo recarga el reporte (el botón de volver manda).
+        if days != requested && !matches!(action, Some(Action::BackToDashboard)) {
+            action = Some(Action::LoadReports { days });
+        }
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
+
     pub(crate) fn project_form_ui(&mut self, ui: &mut Ui<'_>) {
         let error = self.project_form.error.clone();
         let loading = self.project_form.loading;
@@ -1718,5 +1843,305 @@ fn stat_cards(ui: &mut Ui<'_>, cards: &[(&str, String)], narrow: bool, per_row: 
                 }
             });
         }
+    }
+}
+
+/// Totales del reporte (uptime global calculado con los conteos del periodo).
+#[derive(Debug, Default)]
+struct ReportTotals {
+    /// Uptime del periodo (0–100) o `None` sin chequeos.
+    uptime: Option<f64>,
+    /// Monitores distintos con datos.
+    monitors: usize,
+    /// Días UTC distintos con datos.
+    days: usize,
+    /// Chequeos totales (arriba + abajo).
+    checks: i64,
+}
+
+/// Suma los conteos de `rows` (sin promediar percentiles entre monitores).
+fn report_totals<'a>(rows: impl IntoIterator<Item = &'a DailyReportRowDto>) -> ReportTotals {
+    let mut up = 0_i64;
+    let mut down = 0_i64;
+    let mut monitors = BTreeSet::new();
+    let mut days = BTreeSet::new();
+    for row in rows {
+        up += row.checks_up;
+        down += row.checks_down;
+        monitors.insert(row.monitor_id);
+        days.insert(row.day_start);
+    }
+    let checks = up + down;
+    ReportTotals {
+        uptime: (checks > 0).then(|| up as f64 / checks as f64 * 100.0),
+        monitors: monitors.len(),
+        days: days.len(),
+        checks,
+    }
+}
+
+/// Agrupa las filas por día UTC, del más reciente al más antiguo.
+fn report_days(rows: &[DailyReportRowDto]) -> Vec<(i64, Vec<&DailyReportRowDto>)> {
+    let mut by_day: BTreeMap<i64, Vec<&DailyReportRowDto>> = BTreeMap::new();
+    for row in rows {
+        by_day.entry(row.day_start).or_default().push(row);
+    }
+    let mut groups: Vec<(i64, Vec<&DailyReportRowDto>)> = by_day.into_iter().collect();
+    groups.sort_by_key(|group| std::cmp::Reverse(group.0));
+    for (_, day_rows) in &mut groups {
+        day_rows.sort_by(|a, b| {
+            a.project_name
+                .cmp(&b.project_name)
+                .then_with(|| a.monitor_name.cmp(&b.monitor_name))
+        });
+    }
+    groups
+}
+
+/// Selector de periodo (7 / 30 / 90 días).
+fn reports_period_tabs(ui: &mut Ui<'_>, days: &mut u32) {
+    ui.tabs(
+        days,
+        &[(7_u32, "7 días"), (30_u32, "30 días"), (90_u32, "90 días")],
+    );
+}
+
+/// Cabecera de columnas de la tabla de reportes (escritorio).
+fn reports_header_row(ui: &mut Ui<'_>) {
+    ui.row()
+        .w_fill()
+        .py(2)
+        .gap(8)
+        .items_center()
+        .children(|ui| {
+            ui.text("Proyecto")
+                .text_sm()
+                .muted()
+                .w(REPORT_PROJECT_WIDTH);
+            ui.text("Monitor").text_sm().muted().w_fill();
+            report_number_header(ui, "Uptime", REPORT_UPTIME_WIDTH);
+            report_number_header(ui, "Up", REPORT_COUNT_WIDTH);
+            report_number_header(ui, "Down", REPORT_COUNT_WIDTH);
+            report_number_header(ui, "p50", REPORT_LATENCY_WIDTH);
+            report_number_header(ui, "p95", REPORT_LATENCY_WIDTH);
+        });
+}
+
+/// Cabecera de una columna numérica (alineada a la derecha).
+fn report_number_header(ui: &mut Ui<'_>, label: &str, width: f32) {
+    ui.row().w(width).justify_end().children(|ui| {
+        ui.text(label).text_sm().muted();
+    });
+}
+
+/// Celda numérica alineada a la derecha.
+fn report_number(ui: &mut Ui<'_>, text: String, width: f32) {
+    ui.row().w(width).justify_end().children(|ui| {
+        ui.text(text).text_sm();
+    });
+}
+
+/// Cabecera de un día UTC con el resumen del día.
+fn reports_day_header(ui: &mut Ui<'_>, day_start: i64, rows: &[&DailyReportRowDto]) {
+    let totals = report_totals(rows.iter().copied());
+    let uptime = totals
+        .uptime
+        .map_or_else(|| "sin datos".to_owned(), |value| format!("{value:.2} %"));
+    let plural = if totals.monitors == 1 { "" } else { "es" };
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(8)
+        .pt(6)
+        .children(|ui| {
+            ui.icon(IconName::Calendar);
+            ui.text(date(day_start)).font_medium();
+            ui.text(format!(
+                "· {} monitor{plural} · uptime {uptime}",
+                totals.monitors
+            ))
+            .text_sm()
+            .muted();
+        });
+}
+
+/// Fila de la tabla de reportes (escritorio).
+fn report_row(ui: &mut Ui<'_>, row: &DailyReportRowDto) {
+    let theme = ui.theme();
+    ui.row()
+        .w_fill()
+        .p(8)
+        .gap(8)
+        .rounded(8)
+        .bg(theme.surface)
+        .items_center()
+        .children(|ui| {
+            ui.text(&row.project_name)
+                .text_sm()
+                .muted()
+                .truncate()
+                .w(REPORT_PROJECT_WIDTH);
+            ui.text(&row.monitor_name).truncate().w_fill();
+            report_number(ui, uptime_text(row), REPORT_UPTIME_WIDTH);
+            report_number(ui, row.checks_up.to_string(), REPORT_COUNT_WIDTH);
+            report_number(ui, row.checks_down.to_string(), REPORT_COUNT_WIDTH);
+            report_number(ui, latency_text(row.latency_p50_ms), REPORT_LATENCY_WIDTH);
+            report_number(ui, latency_text(row.latency_p95_ms), REPORT_LATENCY_WIDTH);
+        });
+}
+
+/// Tarjeta compacta de un monitor-día (móvil).
+fn report_card(ui: &mut Ui<'_>, row: &DailyReportRowDto) {
+    let theme = ui.theme();
+    ui.column()
+        .w_fill()
+        .p(10)
+        .gap(4)
+        .rounded(8)
+        .bg(theme.surface)
+        .children(|ui| {
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                ui.text(&row.monitor_name).truncate().w_fill();
+                ui.text(uptime_text(row)).text_sm();
+            });
+            ui.text(&row.project_name).text_sm().muted().truncate();
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                ui.text(format!("{} OK", row.checks_up))
+                    .text_sm()
+                    .text_color(theme.success);
+                ui.text(format!("{} fallos", row.checks_down))
+                    .text_sm()
+                    .text_color(theme.danger);
+                ui.spacer();
+                ui.text(format!("p50 {}", latency_text(row.latency_p50_ms)))
+                    .text_sm()
+                    .muted();
+                ui.text(format!("p95 {}", latency_text(row.latency_p95_ms)))
+                    .text_sm()
+                    .muted();
+            });
+        });
+}
+
+/// Esqueleto de carga del reporte.
+fn reports_skeleton(ui: &mut Ui<'_>) {
+    ui.column().w_fill().gap(8).children(|ui| {
+        ui.row().w_fill().gap(8).children(|ui| {
+            for _ in 0..3 {
+                ui.card().p(10).gap(4).children(|ui| {
+                    skeleton(ui, 90.0, 10.0);
+                    skeleton(ui, 60.0, 16.0);
+                });
+            }
+        });
+        for _ in 0..6 {
+            ui.row()
+                .w_fill()
+                .p(10)
+                .gap(8)
+                .items_center()
+                .rounded(8)
+                .children(|ui| {
+                    skeleton(ui, 120.0, 12.0);
+                    skeleton(ui, 180.0, 12.0);
+                    skeleton(ui, 60.0, 12.0);
+                });
+        }
+    });
+}
+
+/// Uptime de una fila con dos decimales (`—` sin datos).
+fn uptime_text(row: &DailyReportRowDto) -> String {
+    row.uptime_percent
+        .map_or_else(|| "—".to_owned(), |value| format!("{value:.2} %"))
+}
+
+/// Latencia de una fila con el formato de la app (`—` sin datos).
+fn latency_text(ms: Option<i64>) -> String {
+    ms.map_or_else(
+        || "—".to_owned(),
+        |ms| latency(u32::try_from(ms.clamp(0, i64::from(u32::MAX))).unwrap_or_default()),
+    )
+}
+
+/// Ancho de la columna de proyecto en la tabla de escritorio.
+const REPORT_PROJECT_WIDTH: f32 = 108.0;
+/// Ancho de la columna de uptime.
+const REPORT_UPTIME_WIDTH: f32 = 72.0;
+/// Ancho de las columnas de conteos (up/down).
+const REPORT_COUNT_WIDTH: f32 = 48.0;
+/// Ancho de las columnas de latencia (p50/p95).
+const REPORT_LATENCY_WIDTH: f32 = 64.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(
+        monitor_id: i64,
+        name: &str,
+        project: &str,
+        day: i64,
+        up: i64,
+        down: i64,
+    ) -> DailyReportRowDto {
+        let checks = up + down;
+        DailyReportRowDto {
+            monitor_id,
+            monitor_name: name.to_owned(),
+            project_name: project.to_owned(),
+            day_start: day,
+            checks_up: up,
+            checks_down: down,
+            uptime_percent: (checks > 0).then(|| up as f64 / checks as f64 * 100.0),
+            latency_p50_ms: Some(10),
+            latency_p95_ms: None,
+        }
+    }
+
+    #[test]
+    fn totales_del_periodo() {
+        let rows = vec![
+            row(1, "api", "P1", 0, 90, 10),
+            row(2, "web", "P1", 0, 50, 0),
+            row(1, "api", "P1", 86_400_000, 100, 0),
+        ];
+        let totals = report_totals(&rows);
+        let uptime = totals.uptime.expect("hay chequeos");
+        assert!((uptime - 96.0).abs() < 1e-9, "uptime {uptime}");
+        assert_eq!(totals.monitors, 2);
+        assert_eq!(totals.days, 2);
+        assert_eq!(totals.checks, 250);
+
+        let empty = report_totals(std::iter::empty());
+        assert_eq!(empty.uptime, None);
+        assert_eq!(empty.checks, 0);
+    }
+
+    #[test]
+    fn agrupa_por_dia_mas_reciente_y_ordena() {
+        let rows = vec![
+            row(2, "zeta", "Proyecto B", 0, 10, 0),
+            row(1, "alfa", "Proyecto B", 0, 10, 0),
+            row(3, "beta", "Proyecto A", 0, 10, 0),
+            row(4, "ayer", "Proyecto A", 86_400_000, 10, 0),
+        ];
+        let groups = report_days(&rows);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, 86_400_000, "el día más reciente va primero");
+        let today = &groups[1].1;
+        let names: Vec<&str> = today.iter().map(|row| row.monitor_name.as_str()).collect();
+        assert_eq!(names, ["beta", "alfa", "zeta"]);
+    }
+
+    #[test]
+    fn textos_de_uptime_y_latencia() {
+        let mut sample = row(1, "api", "P1", 0, 99, 1);
+        assert_eq!(uptime_text(&sample), "99.00 %");
+        sample.uptime_percent = None;
+        assert_eq!(uptime_text(&sample), "—");
+        assert_eq!(latency_text(Some(1_500)), "1.50 s");
+        assert_eq!(latency_text(Some(182)), "182 ms");
+        assert_eq!(latency_text(None), "—");
     }
 }
