@@ -5,6 +5,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (ejemplos de despliegue)
+
+- `deploy/linux/`: instalador systemd, Caddy/nginx y guía para VPS Linux.
+- `deploy/windows-iis/`: instalador NSSM, reverse proxy IIS/ARR, backups y guía.
+- Verificación SHA-256 del ZIP en Windows y del tar.gz en Linux.
+
 ### Añadido (prueba de carga)
 
 - `scripts/load-test.sh` y `docs/runbooks/load-testing.md` con el escenario

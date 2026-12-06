@@ -3,6 +3,15 @@
 Objetivo: correr `monitex-server` 24/7 y abrir la app de escritorio en Linux
 (primera prioridad), luego el resto.
 
+## Ejemplos listos
+
+- **Linux (systemd + Caddy/nginx)**: [`deploy/linux/`](../../deploy/linux/README.md).
+- **Windows Server + IIS (ARR + URL Rewrite + NSSM)**: [`deploy/windows-iis/`](../../deploy/windows-iis/README.md).
+- **Observabilidad**: [`deploy/observability/`](../../deploy/observability/README.md).
+
+Los ejemplos asumen que el backend escucha en `127.0.0.1:8787` y que el proxy
+termina TLS; valida siempre en staging.
+
 ## 1. Servidor self-hosted (systemd, Linux)
 
 Preparado para Ubuntu 22.04/Debian 12 (y probado en

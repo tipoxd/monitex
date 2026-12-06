@@ -1,0 +1,68 @@
+# Monitex — servicio de sistema (systemd) para VPS Linux.
+#
+# Instalación:
+#   sudo install -m 0644 deploy/linux/monitex.service /etc/systemd/system/monitex.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now monitex
+#
+# Configuración: /etc/monitex/monitex.env (0640 root:monitex).
+# Datos:         /var/lib/monitex (0700 monitex:monitex), SQLite en modo WAL.
+# Secretos:      /var/lib/monitex/secrets.key (0600 monitex:monitex).
+#
+# La API escucha SOLO en loopback (MONITEX_BIND=127.0.0.1:8787). El acceso
+# público va por Caddy/nginx con TLS; no abras 8787 en el firewall.
+
+[Unit]
+Description=Monitex uptime monitor
+Documentation=https://github.com/tipoxd/monitex
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=monitex
+Group=monitex
+
+# EnvironmentFile es opcional (-): si falta, el binario usa sus valores por
+# defecto (127.0.0.1:8787 y ./monitex.db relativo a WorkingDirectory).
+EnvironmentFile=-/etc/monitex/monitex.env
+WorkingDirectory=/var/lib/monitex
+ExecStart=/usr/local/bin/monitex-server run
+
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillMode=mixed
+SyslogIdentifier=monitex
+LimitNOFILE=65536
+UMask=0077
+
+# ---------------------------------------------------------------------------
+# Hardening. Los directorios los crea deploy/linux/install-monitex.sh; por eso
+# no se usa StateDirectory (evita que systemd cambie dueño/modo de /var/lib).
+# Ver docs/architecture/security.md.
+# ---------------------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/monitex
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

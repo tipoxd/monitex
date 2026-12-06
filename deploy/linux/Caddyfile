@@ -1,0 +1,53 @@
+# Monitex — reverse proxy con Caddy 2 (TLS automático, recomendado).
+#
+# Instalación típica:
+#   sudo cp deploy/linux/Caddyfile /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+#   sudo systemctl reload caddy
+#
+# Antes de aplicarlo:
+#   1. Reemplaza TODAS las apariciones de api.tudominio.com por tu dominio.
+#   2. DNS: registro A (IPv4) y, si tienes, AAAA (IPv6) apuntando al VPS.
+#   3. Firewall: abre SOLO 80/tcp y 443/tcp. NO abras 8787 ni 9100.
+#      (ufw allow 80,443/tcp; el backend queda en 127.0.0.1:8787).
+#   4. Caddy necesita los puertos 80 y 443 libres; si tienes nginx/apache
+#      escuchando, páralos antes (sudo systemctl disable --now nginx).
+#
+# Caddy obtiene y renueva el certificado de Let's Encrypt automáticamente
+# (HTTP-01 o TLS-ALPN-01). Los certificados viven en /var/lib/caddy.
+
+api.tudominio.com {
+	# Compresión para respuestas JSON/HTML. gzip es compatible con todos los
+	# clientes; puedes añadir zstd si tu versión de Caddy lo soporta:
+	#   encode zstd gzip
+	encode gzip
+
+	# Caddy añade por defecto X-Forwarded-For, X-Forwarded-Proto y
+	# X-Forwarded-Host; conserva el Host original hacia el backend.
+	# El backend solo escucha en loopback, nunca lo expongas directamente.
+	reverse_proxy 127.0.0.1:8787
+
+	# Cabeceras de seguridad. HSTS: empieza con max-age moderado si es tu
+	# primer despliegue y sube a 31536000 cuando confirmes que HTTPS funciona
+	# en todos los subdominios. Añade "; preload" solo si lo has solicitado.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		# Caddy no envía Server por defecto; -Server lo elimina si lo hubiera.
+		-Server
+	}
+
+	# Logs de acceso opcionales. Descomenta si el usuario caddy puede escribir
+	# en /var/log/caddy (el paquete oficial crea el directorio).
+	# log {
+	# 	output file /var/log/caddy/monitex-access.log {
+	# 		roll_size 10MiB
+	# 		roll_keep 5
+	# 	}
+	# }
+
+	# Comprobación local desde el propio VPS:
+	#   curl -fsS https://api.tudominio.com/api/v1/health
+	#   curl -sI https://api.tudominio.com/api/v1/health | grep -i strict-transport
+}
