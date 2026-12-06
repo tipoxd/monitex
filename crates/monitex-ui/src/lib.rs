@@ -189,6 +189,12 @@ impl Default for LoginState {
 pub(crate) struct DashboardState {
     pub summary: Option<SummaryDto>,
     pub loading: bool,
+    /// Texto del buscador del dashboard.
+    pub search: String,
+    /// Filtro por proyecto (None = todos).
+    pub project_filter: Option<i64>,
+    /// Mostrar solo monitores con fallos o pausados.
+    pub only_failures: bool,
 }
 
 /// Estado del formulario de recuperación de contraseña.
@@ -535,6 +541,18 @@ impl MonitexApp {
                 monitors: vec!["api-pagos".to_owned(), "web-caida".to_owned()],
             });
             app.dev_open_delete_dialog = true;
+        }
+        // Solo para capturas: filtros del dashboard precargados.
+        #[cfg(debug_assertions)]
+        {
+            if let Ok(search) = std::env::var("MONITEX_DEV_SEARCH") {
+                app.dash.search = search;
+            }
+            if let Ok(project) = std::env::var("MONITEX_DEV_PROJECT_ID")
+                && let Ok(project) = project.parse::<i64>()
+            {
+                app.dash.project_filter = Some(project);
+            }
         }
         // Comprobación de actualización al arrancar (no bloquea la UI).
         app.last_update_check = Instant::now();

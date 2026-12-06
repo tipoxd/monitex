@@ -34,6 +34,9 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
 ![Detalle de monitor](../assets/f4-detalle.png)
 
 - El dashboard se refresca solo cada 30 s (y a mano con *Actualizar*).
+- **Dashboard**: la lista ocupa todo el alto disponible y hace scroll; buscador
+  por nombre/URL, filtro por proyecto y “solo con fallos”. Al filtrar se
+  expanden automáticamente las secciones con coincidencias.
 - **Detalle de monitor**: uptime 24 h/7 d/30 d, latencia media/p95/mín/máx,
   chequeos 24 h, incidentes 30 d, gráfica de latencia con resumen textual y
   tabla de chequeos con etiquetas. En móvil las tarjetas pasan a 2 columnas.

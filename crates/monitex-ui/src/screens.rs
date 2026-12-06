@@ -2,7 +2,7 @@
 
 use cpui::{IconName, Ui};
 use monitex_core::BRANDING;
-use monitex_core::api_types::PlanInfoDto;
+use monitex_core::api_types::{MonitorDto, PlanInfoDto};
 
 use crate::format::{clock, latency};
 use crate::widgets::{
@@ -120,6 +120,24 @@ impl MonitexApp {
         let dragging = self.drag.as_ref().filter(|drag| drag.active).cloned();
         let previous_rects = self.project_rects.clone();
         let icons = self.icons.clone();
+        let mut search = self.dash.search.clone();
+        let mut project_filter = self.dash.project_filter;
+        let mut only_failures = self.dash.only_failures;
+        let project_options: Vec<(Option<i64>, String)> =
+            std::iter::once((None, "Todos los proyectos".to_owned()))
+                .chain(
+                    summary
+                        .as_ref()
+                        .map(|summary| {
+                            summary
+                                .projects
+                                .iter()
+                                .map(|project| (Some(project.id), project.name.clone()))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default(),
+                )
+                .collect();
         let has_projects = summary
             .as_ref()
             .map(|summary| !summary.projects.is_empty())
@@ -313,22 +331,62 @@ impl MonitexApp {
                             }
                         });
                     }
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.icon(IconName::Search);
+                        ui.text_input(&mut search)
+                            .placeholder("Buscar por nombre o URL…")
+                            .w_fill();
+                    });
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.select(&mut project_filter, &project_options).w_fill();
+                        ui.checkbox(&mut only_failures, "Solo con fallos");
+                    });
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::List);
                         ui.text("Monitores por proyecto").text_sm().muted();
                     });
-                    ui.scroll().w_fill().max_h(if narrow { 520 } else { 440 }).gap(8).children(|ui| {
+                    ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                        let query = search.trim().to_lowercase();
+                        let matches = |monitor: &MonitorDto| {
+                            let text_ok = query.is_empty()
+                                || monitor.name.to_lowercase().contains(&query)
+                                || monitor.target.to_lowercase().contains(&query);
+                            let project_ok =
+                                project_filter.is_none_or(|id| monitor.project_id == id);
+                            let status_ok = !only_failures
+                                || !monitor.enabled
+                                || monitor
+                                    .last_check
+                                    .as_ref()
+                                    .is_some_and(|check| !check.ok);
+                            text_ok && project_ok && status_ok
+                        };
+                        let any_matches = summary.monitors.iter().any(matches);
                         if summary.monitors.is_empty() {
                             ui.empty("Aún no hay monitores")
                                 .description("Usa «Monitor» para crear el primero.");
+                        } else if !any_matches {
+                            ui.empty("Sin resultados")
+                                .description("Prueba con otro texto o cambia los filtros.");
                         }
+                        let filtering = !query.is_empty() || only_failures;
                         for project in &summary.projects {
                             let monitors: Vec<_> = summary
                                 .monitors
                                 .iter()
-                                .filter(|monitor| monitor.project_id == project.id)
+                                .filter(|monitor| {
+                                    monitor.project_id == project.id && matches(monitor)
+                                })
                                 .collect();
-                            let is_collapsed = collapsed.contains(&project.id);
+                            let selected = project_filter == Some(project.id);
+                            if !selected && filtering && monitors.is_empty() {
+                                continue;
+                            }
+                            if project_filter.is_some() && !selected {
+                                continue;
+                            }
+                            let is_collapsed =
+                                collapsed.contains(&project.id) && !filtering;
                             let drop_hover = dragging.as_ref().is_some_and(|drag| {
                                 drag.source_project != project.id
                                     && ui.input().pointer.is_some_and(|point| {
@@ -343,6 +401,11 @@ impl MonitexApp {
                             } else {
                                 theme.surface
                             };
+                            let project_monitors: Vec<_> = summary
+                                .monitors
+                                .iter()
+                                .filter(|monitor| monitor.project_id == project.id)
+                                .collect();
                             let (_, response) = ui
                                 .row()
                                 .w_fill()
@@ -376,7 +439,7 @@ impl MonitexApp {
                                         delete_request = Some((
                                             project.id,
                                             project.name.clone(),
-                                            monitors
+                                            project_monitors
                                                 .iter()
                                                 .map(|monitor| monitor.name.clone())
                                                 .collect(),
@@ -395,8 +458,7 @@ impl MonitexApp {
                                             .muted();
                                     }
                                     for monitor in &monitors {
-                                        let card =
-                                            monitor_card(
+                                        let card = monitor_card(
                                             ui,
                                             monitor,
                                             &project.name,
@@ -422,6 +484,7 @@ impl MonitexApp {
                                     .projects
                                     .iter()
                                     .any(|project| project.id == monitor.project_id)
+                                    && matches(monitor)
                             })
                             .collect();
                         if !orphans.is_empty() {
@@ -445,19 +508,21 @@ impl MonitexApp {
                                 }
                             });
                         }
-                    });
-                    if !summary.incidents.is_empty() {
-                        ui.text("Incidentes recientes").text_sm().muted();
-                        ui.scroll().w_fill().max_h(200).gap(6).children(|ui| {
+                        if !summary.incidents.is_empty() {
+                            ui.separator();
+                            ui.text("Incidentes recientes").text_sm().muted();
                             for incident in &summary.incidents {
                                 incident_row(ui, incident);
                             }
-                        });
-                    }
+                        }
+                    });
                 }
             }
         });
 
+        self.dash.search = search;
+        self.dash.project_filter = project_filter;
+        self.dash.only_failures = only_failures;
         if let Some((project_id, name, monitors)) = delete_request {
             self.pending_project_delete = Some(PendingProjectDelete {
                 project_id,

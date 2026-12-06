@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido / corregido (dashboard: scroll, búsqueda y filtros)
+
+- La lista de monitores usa `h_fill` y hace scroll hasta el final (antes se
+  cortaba por una altura máxima fija y dejaba hueco vacío).
+- Buscador por nombre/target, filtro por proyecto y checkbox “solo con fallos”;
+  las secciones se auto-expanden y muestran el contador filtrado.
+- Incidentes recientes dentro del mismo scroll.
+- Versión 0.1.3 para probar el auto-update desde 0.1.2.
+
 ### Añadido (detalle de monitor con estadísticas)
 
 - API `GET /monitors/{id}/stats`: uptime 24 h/7 d/30 d, chequeos 24 h,
