@@ -3,6 +3,7 @@
 //! Un hilo con un runtime Tokio propio ejecuta las peticiones en serie, manda
 //! el resultado por canal y despierta a la UI con el [`Waker`] de CPUI.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +13,7 @@ use monitex_core::api_types::{
     ChannelDto, CreateChannelRequest, CreateMonitorRequest, CreateProjectRequest,
     DailyReportResponse, HeartbeatDto, IncidentDto, MonitorDto, SummaryDto, UpdateMonitorRequest,
 };
+use monitex_core::transfer::{ImportReport, ProjectsExport};
 
 use crate::session::Session;
 use crate::update::{InstallOutcome, UpdateInfo};
@@ -101,6 +103,20 @@ pub enum Command {
         session: Session,
         /// Monitor.
         monitor_id: i64,
+    },
+    /// Exportar todos los proyectos a un archivo JSON.
+    ExportProjects {
+        /// Sesión.
+        session: Session,
+        /// Ruta de destino.
+        path: PathBuf,
+    },
+    /// Importar proyectos desde un archivo JSON.
+    ImportProjects {
+        /// Sesión.
+        session: Session,
+        /// Ruta de origen.
+        path: PathBuf,
     },
     /// Crear un proyecto.
     CreateProject {
@@ -264,6 +280,17 @@ pub enum Event {
     },
     /// Canales cargados.
     Channels(Vec<ChannelDto>),
+    /// Proyectos exportados a un archivo.
+    ProjectsExported {
+        /// Ruta escrita.
+        path: PathBuf,
+        /// Proyectos exportados.
+        projects: usize,
+        /// Monitores exportados.
+        monitors: usize,
+    },
+    /// Proyectos importados desde un archivo.
+    ProjectsImported(ImportReport),
     /// Reporte diario cargado.
     DailyReport(DailyReportResponse),
     /// Mensaje de resultado para mostrar.
@@ -516,6 +543,35 @@ async fn execute(command: Command) -> Vec<Event> {
                 Err(error) => vec![Event::Error(format!("no se pudo crear: {error}"))],
             }
         }
+        Command::ExportProjects { session, path } => {
+            let api = client(&session);
+            match api.export_projects().await {
+                Ok(export) => match write_export_file(&path, &export) {
+                    Ok(()) => {
+                        let projects = export.projects.len();
+                        let monitors = export.monitor_count();
+                        vec![Event::ProjectsExported {
+                            path,
+                            projects,
+                            monitors,
+                        }]
+                    }
+                    Err(message) => vec![Event::Error(message)],
+                },
+                Err(error) => vec![Event::Error(format!(
+                    "no se pudieron exportar los proyectos: {error}"
+                ))],
+            }
+        }
+        Command::ImportProjects { session, path } => match read_export_file(&path) {
+            Ok(export) => match client(&session).import_projects(&export).await {
+                Ok(report) => vec![Event::ProjectsImported(report)],
+                Err(error) => vec![Event::Error(format!(
+                    "no se pudieron importar los proyectos: {error}"
+                ))],
+            },
+            Err(message) => vec![Event::Error(message)],
+        },
         Command::CheckUpdate => {
             let current = std::env::var("MONITEX_UPDATE_CURRENT")
                 .unwrap_or_else(|_| monitex_core::VERSION.to_owned());
@@ -714,6 +770,75 @@ async fn execute(command: Command) -> Vec<Event> {
     }
 }
 
+/// Tamaño máximo que se acepta al importar (5 MB).
+const MAX_IMPORT_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Serializa la exportación como JSON legible y la guarda con permisos `0600`.
+fn write_export_file(path: &Path, export: &ProjectsExport) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "no se pudo crear el directorio de «{}»: {error}",
+                path.display()
+            )
+        })?;
+    }
+    let bytes = serde_json::to_vec_pretty(export)
+        .map_err(|error| format!("no se pudo serializar la exportación: {error}"))?;
+    std::fs::write(path, bytes)
+        .map_err(|error| format!("no se pudo escribir «{}»: {error}", path.display()))?;
+    restrict_export_file(path)
+}
+
+/// Deja el archivo exportado solo para el usuario actual (Unix).
+#[cfg(unix)]
+fn restrict_export_file(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|error| {
+        format!(
+            "no se pudieron ajustar los permisos de «{}»: {error}",
+            path.display()
+        )
+    })
+}
+
+/// En el resto de plataformas no hay permisos POSIX que ajustar.
+#[cfg(not(unix))]
+fn restrict_export_file(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// Lee y valida un archivo de importación sin cargar más de 5 MB.
+///
+/// Los errores solo describen el problema (tamaño, JSON inválido): nunca
+/// incluyen el contenido del archivo, que puede traer cabeceras con tokens.
+fn read_export_file(path: &Path) -> Result<ProjectsExport, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("no se pudo abrir «{}»: {error}", path.display()))?;
+    if metadata.len() > MAX_IMPORT_BYTES {
+        return Err(format!(
+            "«{}» es demasiado grande: el máximo son 5 MB",
+            path.display()
+        ));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("no se pudo leer «{}»: {error}", path.display()))?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err(format!(
+            "«{}» es demasiado grande: el máximo son 5 MB",
+            path.display()
+        ));
+    }
+    serde_json::from_slice::<ProjectsExport>(&bytes).map_err(|error| {
+        format!(
+            "«{}» no es una exportación de proyectos válida: {error}",
+            path.display()
+        )
+    })
+}
+
 async fn refresh_dashboard(api: &Client, message: &str) -> Vec<Event> {
     match api.summary().await {
         Ok(summary) => vec![
@@ -741,5 +866,78 @@ async fn refresh_channels(api: &Client, message: &str) -> Vec<Event> {
         Err(error) => vec![Event::Error(format!(
             "guardado, pero no se pudo recargar: {error}"
         ))],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{
+        "format": "monitex.projects",
+        "version": 1,
+        "exported_at": 1790000000000,
+        "projects": [{
+            "name": "APIs Laravel",
+            "color": null,
+            "monitors": [{
+                "name": "api-pagos",
+                "kind": "http",
+                "target": "https://api.ejemplo.com/health"
+            }]
+        }]
+    }"#;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "monitex-transfer-{}-{}-{name}",
+            std::process::id(),
+            monitex_core::time::unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("carpeta temporal");
+        dir
+    }
+
+    #[test]
+    fn export_crea_padre_y_escribe_json_legible() {
+        let dir = scratch("export");
+        let path = dir.join("anidado").join("monitex-proyectos.json");
+        let export: ProjectsExport = serde_json::from_str(SAMPLE).expect("muestra");
+        write_export_file(&path, &export).expect("exportar");
+        let text = std::fs::read_to_string(&path).expect("leer");
+        assert!(text.contains("\"format\": \"monitex.projects\""));
+        assert!(text.contains("\n  \"version\": 1"), "JSON pretty");
+        assert_eq!(export.monitor_count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "el archivo es sensible");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_lee_el_formato_y_rechaza_lo_invalido() {
+        let dir = scratch("import");
+        let path = dir.join("proyectos.json");
+        std::fs::write(&path, SAMPLE).expect("escribir");
+        let export = read_export_file(&path).expect("leer");
+        assert_eq!(export.projects.len(), 1);
+        assert_eq!(export.monitor_count(), 1);
+
+        std::fs::write(&path, b"no es json").expect("escribir");
+        let error = read_export_file(&path).expect_err("JSON inválido");
+        assert!(error.contains("no es una exportación"), "{error}");
+
+        let big = vec![b' '; usize::try_from(MAX_IMPORT_BYTES).expect("cabe") + 1];
+        std::fs::write(&path, big).expect("escribir grande");
+        let error = read_export_file(&path).expect_err("demasiado grande");
+        assert!(error.contains("5 MB"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

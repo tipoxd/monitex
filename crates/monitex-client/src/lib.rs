@@ -15,6 +15,7 @@ use monitex_core::api_types::{
     PlanInfoDto, ProjectDto, SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse,
     UpdateMonitorRequest,
 };
+use monitex_core::transfer::{ImportReport, ProjectsExport};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 
@@ -341,6 +342,42 @@ impl Client {
             format!("/projects/{id}")
         };
         self.call_empty(Method::DELETE, &path).await
+    }
+
+    /// `GET /projects/export`.
+    ///
+    /// Devuelve todos los proyectos y monitores de la cuenta en el formato
+    /// universal `monitex.projects` v1. **Incluye los headers de los monitores**
+    /// (pueden contener tokens): trátalo como material sensible.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si no hay conexión o la sesión no vale.
+    pub async fn export_projects(&self) -> Result<ProjectsExport, ClientError> {
+        self.call(Method::GET, "/projects/export", None).await
+    }
+
+    /// `POST /projects/import`.
+    ///
+    /// Importa un archivo `monitex.projects` v1. La respuesta indica lo creado,
+    /// lo omitido (proyectos ya existentes/duplicados y monitores inválidos) y
+    /// avisos. El servidor valida formato, versión, límites y cuotas del plan
+    /// antes de crear nada.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError::Api`] con 400 si el archivo no vale o 402 si no
+    /// cabe en la cuota del plan.
+    pub async fn import_projects(
+        &self,
+        export: &ProjectsExport,
+    ) -> Result<ImportReport, ClientError> {
+        self.call(
+            Method::POST,
+            "/projects/import",
+            Some(serde_json::to_value(export).map_err(|error| {
+                ClientError::Decode(format!("no se pudo serializar el archivo: {error}"))
+            })?),
+        )
+        .await
     }
 
     /// `GET /monitors`.

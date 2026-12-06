@@ -5,6 +5,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (importar/exportar proyectos, 0.1.17)
+
+- Formato JSON universal `monitex.projects` v1 con proyectos y monitores
+  anidados, defaults para archivos mínimos y campos desconocidos ignorados.
+- CLI `projects export [--output FILE]` (0600 en Unix) y
+  `projects import FILE [--dry-run]`.
+- API `GET /api/v1/projects/export` y `POST /api/v1/projects/import`
+  (autenticadas, cuerpo ≤5 MB, cuotas y límites anti-DoS).
+- UI: **Más → Exportar/Importar proyectos…** con diálogo del sistema; en
+  Android/iOS se ocultan porque CPUI no soporta FileDialog.
+- Validación: formato/versión, cuotas, conflictos por nombre (skip), monitores
+  inválidos con warnings; importación no atómica (documentada).
+- Los headers de monitor se exportan (pueden contener tokens): archivo 0600 y
+  aviso visible; no se exportan canales, IDs ni historial.
+- Versión 0.1.17 / versionCode 19.
+
 ### Añadido (reportes nativos, 0.1.16)
 
 - `GET /api/v1/reports/daily?days=30` protegido: uptime, up/down, p50/p95 por

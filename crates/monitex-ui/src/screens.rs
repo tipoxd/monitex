@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cpui::{IconName, Ui};
+use cpui::{FileDialog, IconName, Ui};
 use monitex_core::BRANDING;
 use monitex_core::api_types::{DailyReportRowDto, MonitorDto, PlanInfoDto};
 
@@ -144,6 +144,13 @@ impl MonitexApp {
             .map(|session| (session.email.clone(), session.server.clone()))
             .unwrap_or_default();
         let mut action = None;
+        // El sistema responde a los diálogos de archivo en un frame posterior.
+        if let Some([path]) = ui.file_dialog_result(EXPORT_DIALOG) {
+            action = Some(Action::ExportProjects { path: path.clone() });
+        }
+        if let Some([path]) = ui.file_dialog_result(IMPORT_DIALOG) {
+            action = Some(Action::ImportProjects { path: path.clone() });
+        }
         let mut project_rects: Vec<(cpui::Rect, i64)> = Vec::new();
         let mut pressed_monitor: Option<(i64, i64)> = None;
         let mut toggle_project: Option<i64> = None;
@@ -206,6 +213,8 @@ impl MonitexApp {
                         if ui.menu_item("Reportes").clicked() {
                             action = Some(Action::OpenReports);
                         }
+                        ui.menu_separator();
+                        project_transfer_menu(ui);
                         if ui.menu_item("Cuenta").clicked() {
                             action = Some(Action::OpenAccount);
                         }
@@ -253,6 +262,8 @@ impl MonitexApp {
                         if ui.menu_item("Reportes").clicked() {
                             action = Some(Action::OpenReports);
                         }
+                        ui.menu_separator();
+                        project_transfer_menu(ui);
                         if ui.menu_item("Cuenta").clicked() {
                             action = Some(Action::OpenAccount);
                         }
@@ -1499,6 +1510,45 @@ fn show_banner(ui: &mut Ui<'_>, banner: &Option<(String, bool)>) {
         } else {
             ui.alert(message).danger();
         }
+    }
+}
+
+/// Clave del diálogo de exportación (la misma que usa `file_dialog_result`).
+const EXPORT_DIALOG: &str = "export-projects";
+/// Clave del diálogo de importación.
+const IMPORT_DIALOG: &str = "import-projects";
+
+/// Ítems del menú «Más» para exportar e importar proyectos.
+///
+/// Abre el diálogo del sistema; el resultado se recoge en cada frame en
+/// [`MonitexApp::dashboard_ui`]. El aviso de cabeceras se muestra como segunda
+/// línea pequeña del ítem de exportación.
+fn project_transfer_menu(ui: &mut Ui<'_>) {
+    // CPUI no implementa FileDialog en Android/iOS: no mostramos acciones
+    // que no pueden completarse ahí (la CLI/API siguen disponibles).
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return;
+    }
+    if ui
+        .menu_item("Exportar proyectos…")
+        .description("El archivo puede incluir cabeceras con tokens")
+        .clicked()
+    {
+        ui.show_file_dialog(
+            EXPORT_DIALOG,
+            FileDialog::save_file()
+                .title("Exportar proyectos")
+                .file_name("monitex-proyectos.json")
+                .filter("JSON", &["json"]),
+        );
+    }
+    if ui.menu_item("Importar proyectos…").clicked() {
+        ui.show_file_dialog(
+            IMPORT_DIALOG,
+            FileDialog::open_file()
+                .title("Importar proyectos")
+                .filter("JSON", &["json"]),
+        );
     }
 }
 

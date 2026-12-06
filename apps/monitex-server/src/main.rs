@@ -27,6 +27,7 @@ use monitex_core::ids::ChannelId;
 use monitex_core::monitor::{HttpMethod, MonitorKind, NewMonitor};
 use monitex_core::project::NewProject;
 use monitex_core::time::{format_duration_ms, format_timestamp};
+use monitex_core::transfer::{ImportReport, ProjectsExport};
 use monitex_core::{Account, BRANDING, MonitorId, Store, Transition, VERSION, slugify};
 use monitex_engine::{CheckReport, Engine, OutboxWorker, Probes};
 use monitex_notify::Cipher;
@@ -294,6 +295,23 @@ enum ProjectsCommand {
     },
     /// Lista proyectos.
     List,
+    /// Exporta proyectos y monitores a JSON (`monitex.projects` v1).
+    ///
+    /// Incluye los headers de los monitores, que pueden contener tokens: el
+    /// archivo es sensible (con --output se escribe con permisos 0600).
+    Export {
+        /// Archivo de salida (por defecto, JSON por stdout).
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
+    /// Importa proyectos y monitores desde un JSON (`monitex.projects` v1).
+    Import {
+        /// Archivo JSON a importar.
+        file: PathBuf,
+        /// Valida y muestra el resumen sin crear nada.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -397,6 +415,12 @@ async fn main() -> Result<()> {
         Command::Projects { cmd } => match cmd {
             ProjectsCommand::Add { name, slug } => project_add(&store, &name, slug).await?,
             ProjectsCommand::List => project_list(&store).await?,
+            ProjectsCommand::Export { output } => {
+                project_export(&store, output.as_deref()).await?;
+            }
+            ProjectsCommand::Import { file, dry_run } => {
+                project_import(&store, &file, dry_run).await?;
+            }
         },
         Command::Monitors { cmd } => match cmd {
             MonitorsCommand::Add {
@@ -585,6 +609,136 @@ async fn project_list(store: &SqliteStore) -> Result<()> {
             project.id, project.name, project.slug
         );
     }
+    Ok(())
+}
+
+/// Exporta proyectos y monitores a JSON (`monitex.projects` v1).
+///
+/// El JSON incluye los headers de los monitores, que pueden contener tokens
+/// (`Authorization: Bearer ...`). Es material sensible: con `--output` se
+/// escribe con permisos `0600` y nunca se debe compartir.
+async fn project_export(store: &SqliteStore, output: Option<&Path>) -> Result<()> {
+    let account = store.bootstrap().await?;
+    let export = monitex_api::transfer::export_projects(store, account.id)
+        .await
+        .map_err(|error| anyhow::anyhow!("exportando proyectos: {error}"))?;
+    let json = serde_json::to_string_pretty(&export).context("serializando la exportación")?;
+    match output {
+        Some(path) => {
+            write_private_file(path, json.as_bytes())?;
+            println!(
+                "exportación escrita en {}: {} proyecto(s), {} monitor(es), permisos 0600",
+                path.display(),
+                export.projects.len(),
+                export.monitor_count()
+            );
+            println!(
+                "atención: incluye headers de monitores (posibles tokens); no compartas el archivo."
+            );
+        }
+        None => {
+            println!("{json}");
+            eprintln!(
+                "aviso: el JSON incluye headers de monitores que pueden contener tokens; no lo compartas."
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Importa proyectos y monitores desde un JSON (`monitex.projects` v1).
+///
+/// Valida antes de crear nada (formato, versión, límites y cuotas del plan).
+/// Con `--dry-run` solo valida y muestra el resumen. Los conflictos (proyecto
+/// ya existente o duplicado en el archivo) y los monitores inválidos se omiten
+/// y se listan como avisos.
+async fn project_import(store: &SqliteStore, file: &Path, dry_run: bool) -> Result<()> {
+    let metadata =
+        std::fs::metadata(file).with_context(|| format!("no se pudo leer {}", file.display()))?;
+    if !metadata.is_file() {
+        bail!("{} no es un archivo", file.display());
+    }
+    if metadata.len() > monitex_api::transfer::MAX_IMPORT_BODY_BYTES as u64 {
+        bail!(
+            "{} supera el máximo de 5 MB por importación",
+            file.display()
+        );
+    }
+    let raw = std::fs::read_to_string(file)
+        .with_context(|| format!("no se pudo leer {}", file.display()))?;
+    let export: ProjectsExport = serde_json::from_str(&raw).with_context(|| {
+        format!(
+            "{} no es un JSON de proyectos de Monitex válido",
+            file.display()
+        )
+    })?;
+    let account = store.bootstrap().await?;
+
+    if dry_run {
+        let report = monitex_api::transfer::validate_import(store, &account, &export)
+            .await
+            .map_err(|error| anyhow::anyhow!("validación de la importación: {error}"))?;
+        println!("dry-run: validación correcta, no se creó nada");
+        println!(
+            "se crearían: {} proyecto(s), {} monitor(es)",
+            report.projects_created, report.monitors_created
+        );
+        println!(
+            "se omitirían: {} proyecto(s), {} monitor(es)",
+            report.projects_skipped, report.monitors_skipped
+        );
+        print_import_warnings(&report);
+        return Ok(());
+    }
+
+    let report = monitex_api::transfer::import_projects(store, &account, &export)
+        .await
+        .map_err(|error| anyhow::anyhow!("importando proyectos: {error}"))?;
+    println!("importación completada");
+    println!(
+        "  proyectos: {} creados, {} omitidos",
+        report.projects_created, report.projects_skipped
+    );
+    println!(
+        "  monitores: {} creados, {} omitidos",
+        report.monitors_created, report.monitors_skipped
+    );
+    print_import_warnings(&report);
+    Ok(())
+}
+
+fn print_import_warnings(report: &ImportReport) {
+    for warning in &report.warnings {
+        println!("  aviso: {warning}");
+    }
+}
+
+/// Escribe un archivo sensible con permisos `0600` (Unix).
+#[cfg(unix)]
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("no se pudo crear {}", path.display()))?;
+    file.write_all(bytes)
+        .with_context(|| format!("no se pudo escribir {}", path.display()))?;
+    // `mode` solo se aplica al crear: si el archivo ya existía, lo ajustamos.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("no se pudieron fijar permisos 0600 en {}", path.display()))?;
+    Ok(())
+}
+
+/// Escribe el archivo de exportación (en plataformas sin permisos POSIX).
+#[cfg(not(unix))]
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::write(path, bytes)
+        .with_context(|| format!("no se pudo escribir {}", path.display()))?;
     Ok(())
 }
 

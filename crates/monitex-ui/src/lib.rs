@@ -29,6 +29,7 @@ pub mod widgets;
 pub mod worker;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,6 +40,7 @@ use monitex_core::api_types::{
     DailyReportRowDto, HeartbeatDto, IncidentDto, MonitorDto, MonitorStatsDto,
     SecurityInfoResponse, SummaryDto, TwoFactorSetupResponse, UpdateMonitorRequest,
 };
+use monitex_core::transfer::ImportReport;
 
 use session::Session;
 use update::UpdateInfo;
@@ -151,6 +153,16 @@ pub(crate) enum Action {
     DismissUpdate,
     /// Confirmar el borrado del proyecto pendiente.
     ConfirmDeleteProject,
+    /// Exportar los proyectos al archivo elegido.
+    ExportProjects {
+        /// Ruta de destino.
+        path: PathBuf,
+    },
+    /// Importar proyectos desde el archivo elegido.
+    ImportProjects {
+        /// Ruta de origen.
+        path: PathBuf,
+    },
     Logout,
 }
 
@@ -751,6 +763,18 @@ impl MonitexApp {
                 self.channels.channels = channels;
                 self.channels.loading = false;
             }
+            Event::ProjectsExported {
+                path,
+                projects,
+                monitors,
+            } => {
+                self.banner = Some((export_banner(&path, projects, monitors), true));
+            }
+            Event::ProjectsImported(report) => {
+                self.banner = Some((import_banner(&report), true));
+                // Los proyectos nuevos deben aparecer ya en el panel.
+                self.refresh_dashboard();
+            }
             Event::DailyReport(response) => {
                 if self.screen == Screen::Reports {
                     self.reports.rows = response.rows;
@@ -1279,6 +1303,20 @@ impl MonitexApp {
                     project_id: pending.project_id,
                 });
             }
+            Action::ExportProjects { path } => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.banner = Some(("exportando proyectos…".to_owned(), true));
+                self.send(Command::ExportProjects { session, path });
+            }
+            Action::ImportProjects { path } => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.banner = Some(("importando proyectos…".to_owned(), true));
+                self.send(Command::ImportProjects { session, path });
+            }
             Action::OpenForgot => {
                 self.forgot = ForgotState {
                     server: self.login.server.clone(),
@@ -1493,6 +1531,42 @@ fn build_channel_request(form: &ChannelFormState) -> Result<CreateChannelRequest
     }
 }
 
+/// Texto del banner tras exportar proyectos a un archivo.
+fn export_banner(path: &std::path::Path, projects: usize, monitors: usize) -> String {
+    format!(
+        "proyectos exportados en {} ({projects} proyectos, {monitors} monitores)",
+        path.display()
+    )
+}
+
+/// Texto del banner tras importar, con los avisos del servidor si los hay.
+///
+/// Solo se muestran conteos y avisos: nunca se imprimen valores de cabeceras,
+/// que pueden contener tokens.
+fn import_banner(report: &ImportReport) -> String {
+    let base = format!(
+        "{} proyecto{} y {} monitor{} importados ({} saltados)",
+        report.projects_created,
+        if report.projects_created == 1 {
+            ""
+        } else {
+            "s"
+        },
+        report.monitors_created,
+        if report.monitors_created == 1 {
+            ""
+        } else {
+            "es"
+        },
+        report.projects_skipped + report.monitors_skipped,
+    );
+    if report.warnings.is_empty() {
+        base
+    } else {
+        format!("{base} · avisos: {}", report.warnings.join("; "))
+    }
+}
+
 impl App for MonitexApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         if let Ok(mut slot) = self.waker_slot.lock() {
@@ -1668,4 +1742,54 @@ fn dev_report_rows() -> Vec<DailyReportRowDto> {
             },
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(
+        projects_created: u64,
+        projects_skipped: u64,
+        monitors_created: u64,
+        monitors_skipped: u64,
+        warnings: &[&str],
+    ) -> ImportReport {
+        ImportReport {
+            projects_created,
+            projects_skipped,
+            monitors_created,
+            monitors_skipped,
+            warnings: warnings
+                .iter()
+                .map(|warning| (*warning).to_owned())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn resumen_de_importacion() {
+        let report = report(2, 1, 3, 2, &[]);
+        assert_eq!(
+            import_banner(&report),
+            "2 proyectos y 3 monitores importados (3 saltados)"
+        );
+    }
+
+    #[test]
+    fn resumen_de_importacion_en_singular() {
+        let report = report(1, 0, 1, 0, &[]);
+        assert_eq!(
+            import_banner(&report),
+            "1 proyecto y 1 monitor importados (0 saltados)"
+        );
+    }
+
+    #[test]
+    fn resumen_de_importacion_con_avisos() {
+        let report = report(1, 0, 2, 1, &["proyecto duplicado", "monitor sin target"]);
+        let banner = import_banner(&report);
+        assert!(banner.contains("1 proyecto y 2 monitores importados (1 saltados)"));
+        assert!(banner.contains("avisos: proyecto duplicado; monitor sin target"));
+    }
 }

@@ -1,5 +1,7 @@
 //! Tests de integración de la API (router en memoria, SQLite in-memory).
 
+use std::collections::BTreeMap;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -16,6 +18,7 @@ use monitex_core::api_types::{
 };
 use monitex_core::check::{CheckResult, ErrorKind};
 use monitex_core::ids::{AccountId, ChannelId, MonitorId};
+use monitex_core::transfer::{ImportReport, MonitorExport, ProjectExport, ProjectsExport};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
 
@@ -1030,4 +1033,253 @@ async fn reporte_diario_protegido_y_valores() {
     .await;
     assert_eq!(report.days, 365);
     assert_eq!(report.rows.len(), 1);
+}
+
+// --------------------------------------------------------------------------
+// Exportación/importación de proyectos (monitex.projects v1)
+// --------------------------------------------------------------------------
+
+fn export_de_ejemplo() -> ProjectsExport {
+    ProjectsExport {
+        format: "monitex.projects".to_owned(),
+        version: 1,
+        exported_at: 0,
+        projects: vec![ProjectExport {
+            name: "Importados".to_owned(),
+            color: Some("#00ff00".to_owned()),
+            monitors: vec![MonitorExport {
+                name: "api-importada".to_owned(),
+                kind: "http".to_owned(),
+                target: "https://importada.ejemplo.com/health".to_owned(),
+                method: Some("GET".to_owned()),
+                headers: BTreeMap::from([(
+                    "Authorization".to_owned(),
+                    "Bearer super-secreto".to_owned(),
+                )]),
+                expected_status: Some(200),
+                keyword: None,
+                interval_s: 60,
+                timeout_ms: 10_000,
+                retries_down: 3,
+                retries_up: 2,
+                enabled: true,
+            }],
+        }],
+    }
+}
+
+#[tokio::test]
+async fn export_sin_token_da_401_y_con_token_200() {
+    let (app, _store, _account, token) = setup().await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/projects/export")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(r#"{"name":"APIs Laravel"}"#.to_owned()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let body = serde_json::json!({
+        "project_id": project.id,
+        "name": "api-pagos",
+        "kind": "http",
+        "target": "https://api.ejemplo.com/health",
+        "headers": [["Authorization", "Bearer super-secreto"]],
+        "interval_s": 60
+    })
+    .to_string();
+    let response = app
+        .clone()
+        .oneshot(authed("POST", "/api/v1/monitors", &token, Some(body)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .oneshot(authed("GET", "/api/v1/projects/export", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let export: ProjectsExport = json(response).await;
+    assert_eq!(export.format, "monitex.projects");
+    assert_eq!(export.version, 1);
+    assert_eq!(export.projects.len(), 1);
+    assert_eq!(export.projects[0].name, "APIs Laravel");
+    assert_eq!(export.projects[0].monitors.len(), 1);
+    assert_eq!(export.projects[0].monitors[0].name, "api-pagos");
+    assert_eq!(
+        export.projects[0].monitors[0]
+            .headers
+            .get("Authorization")
+            .map(String::as_str),
+        Some("Bearer super-secreto")
+    );
+}
+
+#[tokio::test]
+async fn import_redondo_por_api_y_export_incluye_lo_importado() {
+    let (app, _store, _account, token) = setup().await;
+    let body = serde_json::to_string(&export_de_ejemplo()).expect("json");
+
+    // Sin token: 401.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/projects/import")
+                .header("content-type", "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // Con token: 200 y reporte.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects/import",
+            &token,
+            Some(body),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let report: ImportReport = json(response).await;
+    assert_eq!(report.projects_created, 1);
+    assert_eq!(report.projects_skipped, 0);
+    assert_eq!(report.monitors_created, 1);
+    assert_eq!(report.monitors_skipped, 0);
+    assert!(report.warnings.is_empty());
+
+    // El export posterior incluye el proyecto y el monitor importados.
+    let export: ProjectsExport = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/projects/export", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(export.projects.len(), 1);
+    assert_eq!(export.projects[0].name, "Importados");
+    assert_eq!(export.projects[0].color.as_deref(), Some("#00ff00"));
+    assert_eq!(export.projects[0].monitors.len(), 1);
+    assert_eq!(export.projects[0].monitors[0].name, "api-importada");
+    assert_eq!(
+        export.projects[0].monitors[0]
+            .headers
+            .get("Authorization")
+            .map(String::as_str),
+        Some("Bearer super-secreto")
+    );
+
+    // Repetir la importación salta el proyecto ya existente.
+    let response = app
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects/import",
+            &token,
+            Some(serde_json::to_string(&export_de_ejemplo()).expect("json")),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let report: ImportReport = json(response).await;
+    assert_eq!(report.projects_created, 0);
+    assert_eq!(report.projects_skipped, 1);
+    assert_eq!(report.monitors_created, 0);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Importados")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+#[tokio::test]
+async fn import_con_formato_o_version_invalidos_da_400() {
+    let (app, _store, _account, token) = setup().await;
+
+    let mut export = export_de_ejemplo();
+    export.format = "otra.herramienta".to_owned();
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects/import",
+            &token,
+            Some(serde_json::to_string(&export).expect("json")),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let error: ApiErrorBody = json(response).await;
+    assert_eq!(error.error, "validation");
+    assert!(error.message.contains("formato"), "{}", error.message);
+
+    let mut export = export_de_ejemplo();
+    export.version = 99;
+    let response = app
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects/import",
+            &token,
+            Some(serde_json::to_string(&export).expect("json")),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let error: ApiErrorBody = json(response).await;
+    assert!(error.message.contains("versión"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn import_que_excede_la_cuota_da_402() {
+    let (app, store, account, token) = setup().await;
+    store
+        .set_account_plan(account, "free")
+        .await
+        .expect("plan free");
+
+    let mut export = export_de_ejemplo();
+    export.projects.push(ProjectExport {
+        name: "Otro".to_owned(),
+        color: None,
+        monitors: vec![],
+    });
+    let response = app
+        .oneshot(authed(
+            "POST",
+            "/api/v1/projects/import",
+            &token,
+            Some(serde_json::to_string(&export).expect("json")),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    let error: ApiErrorBody = json(response).await;
+    assert_eq!(error.error, "plan_limit");
+    assert_eq!(error.limit.as_deref(), Some("projects"));
 }

@@ -30,6 +30,7 @@ pub mod plan;
 pub mod project;
 pub mod repo;
 pub mod time;
+pub mod transfer;
 pub mod uptime;
 pub mod user;
 

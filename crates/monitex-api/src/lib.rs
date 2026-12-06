@@ -15,6 +15,7 @@ pub mod error;
 pub mod metrics;
 pub mod rate_limit;
 pub mod routes;
+pub mod transfer;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ mod tests;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, patch, post};
 use monitex_notify::Cipher;
 use monitex_store::SqliteStore;
@@ -74,6 +76,15 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/projects",
             get(routes::list_projects).post(routes::create_project),
+        )
+        .route(
+            "/api/v1/projects/export",
+            get(transfer::export_projects_handler),
+        )
+        .route(
+            "/api/v1/projects/import",
+            post(transfer::import_projects_handler)
+                .layer(DefaultBodyLimit::max(transfer::MAX_IMPORT_BODY_BYTES)),
         )
         .route("/api/v1/projects/{id}", delete(routes::delete_project))
         .route(

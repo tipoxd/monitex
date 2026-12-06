@@ -20,6 +20,7 @@ El **por qué / para qué / estado** vive en el vault de Obsidian
 | [guides/metricas.md](guides/metricas.md) | Activar /metrics, scrape de Prometheus y pruebas |
 | [guides/retencion.md](guides/retencion.md) | Purga de chequeos, rollups horarios/diarios y WAL |
 | [guides/reportes.md](guides/reportes.md) | Reporte diario nativo: CLI, API y pantalla Reportes |
+| [guides/import-export.md](guides/import-export.md) | Exportar/importar proyectos y monitores en JSON universal |
 | [guides/observabilidad-grafana.md](guides/observabilidad-grafana.md) | Dashboard Grafana y reglas de alerta listas para importar |
 | [adr/](adr/) | Decisiones de arquitectura (inmutables) |
 | [guides/getting-started.md](guides/getting-started.md) | Levantar el proyecto desde cero |
