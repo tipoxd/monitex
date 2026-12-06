@@ -23,11 +23,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut target = Offscreen::new(width, height, 1.0)?;
     let mut context = Context::new(Theme::dark());
 
+    let first_frame_only = std::env::var_os("MONITEX_SHOT_FIRST_FRAME").is_some();
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let output = context.frame(&mut target, &mut app);
         let _ = output.repaint;
-        if Instant::now() >= deadline {
+        if first_frame_only || Instant::now() >= deadline {
             break;
         }
         std::thread::sleep(Duration::from_millis(120));

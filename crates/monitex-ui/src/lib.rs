@@ -374,7 +374,16 @@ impl MonitexApp {
             waker_slot,
             last_auto_refresh: Instant::now(),
         };
-        if let Some(session) = session::load() {
+        // Solo para capturas de desarrollo: fuerza el estado de carga inicial.
+        #[cfg(not(target_os = "android"))]
+        let skeleton = std::env::var_os("MONITEX_SKELETON").is_some();
+        #[cfg(target_os = "android")]
+        let skeleton = false;
+        if skeleton {
+            app.screen = Screen::Dashboard;
+            app.dash.loading = true;
+            app.dash.summary = None;
+        } else if let Some(session) = session::load() {
             app.session = Some(session.clone());
             app.screen = Screen::Dashboard;
             app.dash.loading = true;

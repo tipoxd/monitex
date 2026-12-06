@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (skeletons de carga)
+
+- Componente `skeleton` con pulso animado (canvas + `muted_foreground`) y
+  variantes para tarjeta de monitor, fila de canal, dashboard y detalle.
+- Dashboard, canales y detalle muestran skeletons mientras cargan en lugar del
+  spinner + "cargando…".
+- Modo de captura `MONITEX_SKELETON=1` + `MONITEX_SHOT_FIRST_FRAME=1` para
+  fotografiar el estado de carga; capturas en `docs/assets/skeleton-*.png`.
+
 ### Corregido (portapapeles en Wayland)
 
 - Ctrl+V abría un destello/pantalla negra en KDE Wayland: el fork de CPUI mapea

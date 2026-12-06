@@ -6,7 +6,8 @@ use monitex_core::api_types::PlanInfoDto;
 
 use crate::format::{clock, latency};
 use crate::widgets::{
-    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, sparkline,
+    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, skeleton_channels,
+    skeleton_dashboard, skeleton_detail, sparkline,
 };
 use crate::{Action, DragState, MonitexApp, PendingMove, ServerMode};
 
@@ -249,14 +250,9 @@ impl MonitexApp {
             }
 
             show_banner(ui, &banner);
-            if loading {
-                ui.row().gap(8).items_center().children(|ui| {
-                    ui.spinner();
-                    ui.text("cargando…").text_sm().muted();
-                });
-            }
 
             match &summary {
+                None if loading => skeleton_dashboard(ui),
                 None => {
                     ui.empty("Sin datos")
                         .description("Pulsa Actualizar o espera a que cargue el panel.");
@@ -574,6 +570,7 @@ impl MonitexApp {
                 show_banner(ui, &banner);
 
                 match &monitor {
+                    None if loading => skeleton_detail(ui),
                     None => {
                         ui.empty("Monitor no encontrado");
                     }
@@ -750,14 +747,10 @@ impl MonitexApp {
                     }
                 });
                 show_banner(ui, &banner);
-                if loading {
-                    ui.row().gap(8).items_center().children(|ui| {
-                        ui.spinner();
-                        ui.text("cargando…").text_sm().muted();
-                    });
-                }
                 ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
-                    if channels.is_empty() && !loading {
+                    if loading && channels.is_empty() {
+                        skeleton_channels(ui);
+                    } else if channels.is_empty() {
                         ui.empty("Sin canales").description(
                             "Crea un canal de Telegram o email con «+ Canal» y asígnalo a un monitor al crearlo.",
                         );
