@@ -89,17 +89,11 @@ impl MonitexApp {
                             {
                                 forgot_clicked = true;
                             }
-                            if cfg!(target_os = "android") {
-                                ui.text("En este dispositivo hay que iniciar sesión cada vez.")
-                                    .text_sm()
-                                    .muted();
-                            } else {
-                                ui.text(
-                                    "La sesión se guarda de forma local y segura en este dispositivo.",
-                                )
-                                .text_sm()
-                                .muted();
-                            }
+                            ui.text(
+                                "La sesión se guarda de forma local y segura en este dispositivo.",
+                            )
+                            .text_sm()
+                            .muted();
                         });
                 });
         }

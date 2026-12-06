@@ -19,8 +19,10 @@ use sha2::{Digest, Sha256};
 
 /// Repositorio de releases.
 const REPO: &str = "tipoxd/monitex";
-/// URL de la última release.
-const LATEST_URL: &str = "https://api.github.com/repos/tipoxd/monitex/releases/latest";
+/// Listado de releases; se elige la versión semver más alta publicada (el flag
+/// `latest` de GitHub depende de `published_at` y puede quedar desordenado si
+/// dos releases terminan en orden inverso).
+const RELEASES_URL: &str = "https://api.github.com/repos/tipoxd/monitex/releases?per_page=20";
 
 /// Actualización disponible.
 #[derive(Debug, Clone)]
@@ -58,7 +60,7 @@ pub async fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
         .user_agent(format!("Monitex/{current} (auto-update)"))
         .build()
         .map_err(|error| error.to_string())?
-        .get(LATEST_URL)
+        .get(RELEASES_URL)
         .header("Accept", "application/vnd.github+json");
     if let Ok(token) = std::env::var("MONITEX_GITHUB_TOKEN")
         && !token.trim().is_empty()
@@ -69,7 +71,28 @@ pub async fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
     if !response.status().is_success() {
         return Err(format!("GitHub respondió {}", response.status()));
     }
-    let release: Value = response.json().await.map_err(|error| error.to_string())?;
+    let releases: Vec<Value> = response.json().await.map_err(|error| error.to_string())?;
+    let Some(release) = releases
+        .iter()
+        .filter(|release| {
+            !release
+                .get("draft")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && !release
+                    .get("prerelease")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        })
+        .filter_map(|release| {
+            let tag = release.get("tag_name").and_then(Value::as_str)?;
+            Some((tag, release))
+        })
+        .max_by(|(left, _), (right, _)| version_cmp(left, right))
+        .map(|(_, release)| release.clone())
+    else {
+        return Ok(None);
+    };
     let tag = release
         .get("tag_name")
         .and_then(Value::as_str)
@@ -121,17 +144,23 @@ fn parts(version: &str) -> Vec<u64> {
         .collect()
 }
 
-/// ¿`candidate` es más nueva que `current`? (semver numérico simple).
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    let (a, b) = (parts(candidate), parts(current));
+/// Compara dos versiones numéricas (`0.1.8` > `0.1.7`).
+fn version_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    let (a, b) = (parts(left), parts(right));
     for index in 0..a.len().max(b.len()) {
         let left = a.get(index).copied().unwrap_or(0);
         let right = b.get(index).copied().unwrap_or(0);
-        if left != right {
-            return left > right;
+        match left.cmp(&right) {
+            std::cmp::Ordering::Equal => {}
+            ordering => return ordering,
         }
     }
-    false
+    std::cmp::Ordering::Equal
+}
+
+/// ¿`candidate` es más nueva que `current`? (semver numérico simple).
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    version_cmp(candidate, current) == std::cmp::Ordering::Greater
 }
 
 fn pick_asset(assets: &[Value]) -> Option<Value> {

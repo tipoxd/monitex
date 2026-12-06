@@ -5,6 +5,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (detección de actualizaciones, 0.1.8)
+
+- La app elige la **versión semver más alta** del listado de releases, no el
+  flag `latest` de GitHub: si dos releases se publican en orden inverso, el flag
+  puede apuntar a la versión vieja y no avisar.
+- Texto de login Android actualizado (la sesión ya persiste).
+- Versión 0.1.8 / versionCode 10.
+
 ### 0.1.7
 
 - Versión de prueba del instalador Android con `FileProvider` (mismo código que 0.1.6).
