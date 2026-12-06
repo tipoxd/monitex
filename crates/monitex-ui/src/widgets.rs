@@ -1,6 +1,6 @@
 //! Widgets reutilizables (se envuelven aquí para amortiguar cambios de CPUI).
 
-use cpui::{IconName, Rect, Response, Sizing, Ui};
+use cpui::{Bitmap, IconName, Rect, Response, Sizing, Ui};
 use monitex_core::api_types::{ChannelDto, HeartbeatDto, IncidentDto, LastCheckDto, MonitorDto};
 
 use crate::format::{age, clock, duration, latency};
@@ -153,9 +153,10 @@ pub fn monitor_card(
     project_name: &str,
     selected: bool,
     compact: bool,
+    favicon: Option<&Bitmap>,
 ) -> MonitorCard {
     let theme = ui.theme();
-    let icon = monitor_kind_icon(monitor);
+    let type_icon = monitor_kind_icon(monitor);
     let background = if selected { theme.muted } else { theme.surface };
     let (open, response) = ui
         .row()
@@ -168,7 +169,11 @@ pub fn monitor_card(
         .children_with_response(|ui| {
             let mut open = false;
             status_dot(ui, monitor.last_check.as_ref());
-            ui.icon(icon);
+            if let Some(favicon) = favicon {
+                ui.image(favicon).size(20, 20);
+            } else {
+                ui.icon(type_icon);
+            }
             ui.column().w(Sizing::FILL).gap(2).children(|ui| {
                 ui.text(&monitor.name);
                 ui.text(format_args!(

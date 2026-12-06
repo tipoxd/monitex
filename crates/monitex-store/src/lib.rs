@@ -596,6 +596,36 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    async fn set_monitor_icon(
+        &self,
+        id: MonitorId,
+        png: &[u8],
+        fetched_at: i64,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT INTO monitor_icons (monitor_id, png, fetched_at) VALUES (?, ?, ?)
+             ON CONFLICT(monitor_id) DO UPDATE SET png = excluded.png,
+                                                  fetched_at = excluded.fetched_at",
+        )
+        .bind(id.as_i64())
+        .bind(png)
+        .bind(fetched_at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn monitor_icon(&self, id: MonitorId) -> Result<Option<Vec<u8>>, StorageError> {
+        let row =
+            sqlx::query_scalar::<_, Vec<u8>>("SELECT png FROM monitor_icons WHERE monitor_id = ?")
+                .bind(id.as_i64())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(db_error)?;
+        Ok(row)
+    }
+
     async fn set_channel_secret(
         &self,
         id: ChannelId,

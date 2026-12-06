@@ -2,7 +2,8 @@
 
 use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use monitex_core::api_types::{
@@ -259,6 +260,24 @@ pub async fn delete_project(
     // van sus monitores y los datos asociados (chequeos, incidentes, outbox…).
     state.store.delete_project(project.id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /api/v1/monitors/{id}/icon`.
+///
+/// Devuelve el PNG del favicon (32×32) guardado para el monitor.
+///
+/// # Errores
+/// 404 si el monitor no es de la cuenta o aún no tiene icono.
+pub async fn monitor_icon(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let monitor = owned_monitor(&state, &ctx.account, id).await?;
+    match state.store.monitor_icon(monitor.id).await? {
+        Some(png) => Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response()),
+        None => Err(ApiError::NotFound("icono no disponible".to_owned())),
+    }
 }
 
 /// `GET /api/v1/monitors`.

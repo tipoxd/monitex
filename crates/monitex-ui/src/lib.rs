@@ -27,7 +27,7 @@ pub mod session;
 pub mod widgets;
 pub mod worker;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -338,6 +338,10 @@ pub struct MonitexApp {
     pub(crate) drag: Option<DragState>,
     pub(crate) pending_move: Option<PendingMove>,
     pub(crate) pending_project_delete: Option<PendingProjectDelete>,
+    /// Favicons ya cargados (o `None` si no tienen) por monitor.
+    pub(crate) icons: HashMap<i64, Option<cpui::Bitmap>>,
+    /// Peticiones de icono en curso.
+    pub(crate) icons_loading: HashSet<i64>,
     pub(crate) dev_open_delete_dialog: bool,
     pub(crate) project_rects: Vec<(cpui::Rect, i64)>,
     command_tx: Sender<Command>,
@@ -381,6 +385,8 @@ impl MonitexApp {
             drag: None,
             pending_move: None,
             pending_project_delete: None,
+            icons: HashMap::new(),
+            icons_loading: HashSet::new(),
             dev_open_delete_dialog: false,
             project_rects: Vec::new(),
             command_tx,
@@ -437,6 +443,20 @@ impl MonitexApp {
         let _ = self.command_tx.send(command);
     }
 
+    /// Pide los favicons que falten de un resumen (una vez por monitor).
+    fn request_icons(&mut self, session: &Session, summary: &SummaryDto) {
+        for monitor in &summary.monitors {
+            if self.icons.contains_key(&monitor.id) || self.icons_loading.contains(&monitor.id) {
+                continue;
+            }
+            self.icons_loading.insert(monitor.id);
+            self.send(Command::LoadMonitorIcon {
+                session: session.clone(),
+                monitor_id: monitor.id,
+            });
+        }
+    }
+
     fn session(&self) -> Option<Session> {
         self.session.clone()
     }
@@ -450,6 +470,7 @@ impl MonitexApp {
     fn handle_event(&mut self, event: Event) {
         match event {
             Event::LoggedIn { session, summary } => {
+                self.request_icons(&session, &summary);
                 if session::save(&session).is_err() {
                     self.banner = Some((
                         "aviso: no se pudo guardar la sesión en disco".to_owned(),
@@ -469,6 +490,9 @@ impl MonitexApp {
                 }
             }
             Event::Summary(summary) => {
+                if let Some(session) = self.session.clone() {
+                    self.request_icons(&session, &summary);
+                }
                 if let Some(current) = &self.detail.monitor
                     && let Some(updated) = summary
                         .monitors
@@ -491,6 +515,11 @@ impl MonitexApp {
                     self.detail.incidents = incidents;
                 }
                 self.detail.loading = false;
+            }
+            Event::MonitorIcon { monitor_id, png } => {
+                self.icons_loading.remove(&monitor_id);
+                let bitmap = png.and_then(|bytes| cpui::Bitmap::from_png(&bytes).ok());
+                self.icons.insert(monitor_id, bitmap);
             }
             Event::MonitorUpdated(monitor) => {
                 if let Some(summary) = &mut self.dash.summary

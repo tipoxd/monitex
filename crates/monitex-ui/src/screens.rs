@@ -107,6 +107,7 @@ impl MonitexApp {
         let pending_move = self.pending_move.clone();
         let dragging = self.drag.as_ref().filter(|drag| drag.active).cloned();
         let previous_rects = self.project_rects.clone();
+        let icons = self.icons.clone();
         let has_projects = summary
             .as_ref()
             .map(|summary| !summary.projects.is_empty())
@@ -374,7 +375,14 @@ impl MonitexApp {
                                     }
                                     for monitor in &monitors {
                                         let card =
-                                            monitor_card(ui, monitor, &project.name, false, narrow);
+                                            monitor_card(
+                                            ui,
+                                            monitor,
+                                            &project.name,
+                                            false,
+                                            narrow,
+                                            icons.get(&monitor.id).and_then(|icon| icon.as_ref()),
+                                        );
                                         if card.open {
                                             action = Some(Action::OpenMonitor(monitor.id));
                                         }
@@ -402,7 +410,14 @@ impl MonitexApp {
                             });
                             ui.column().w_fill().pl(16).gap(8).children(|ui| {
                                 for monitor in &orphans {
-                                    let card = monitor_card(ui, monitor, "—", false, narrow);
+                                    let card = monitor_card(
+                                        ui,
+                                        monitor,
+                                        "—",
+                                        false,
+                                        narrow,
+                                        icons.get(&monitor.id).and_then(|icon| icon.as_ref()),
+                                    );
                                     if card.open {
                                         action = Some(Action::OpenMonitor(monitor.id));
                                     }
@@ -564,6 +579,7 @@ impl MonitexApp {
         let banner = self.banner.clone();
         let mut action = None;
         let narrow = ui.available_width() < 620.0;
+        let icons = self.icons.clone();
 
         ui.column()
             .w_fill()
@@ -638,7 +654,13 @@ impl MonitexApp {
                     }
                     Some(monitor) => {
                         ui.row().items_center().gap(10).children(|ui| {
-                            ui.icon(IconName::Monitor);
+                            if let Some(icon) =
+                                icons.get(&monitor.id).and_then(|icon| icon.as_ref())
+                            {
+                                ui.image(icon).size(22, 22);
+                            } else {
+                                ui.icon(IconName::Monitor);
+                            }
                             ui.heading(&monitor.name);
                             match &monitor.last_check {
                                 Some(check) if check.ok => {
