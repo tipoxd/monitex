@@ -34,6 +34,7 @@ El **por qué / para qué / estado** vive en el vault de Obsidian
 | [runbooks/telegram.md](runbooks/telegram.md) | Crear bot, obtener chat_id y probar alertas |
 | [runbooks/backup-restore.md](runbooks/backup-restore.md) | Copias de seguridad y restauración |
 | [runbooks/rotar-secretos.md](runbooks/rotar-secretos.md) | Rotar master key y credenciales |
+| [runbooks/load-testing.md](runbooks/load-testing.md) | Prueba de carga aislada y resultados |
 
 ## Convenciones
 

@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (prueba de carga)
+
+- `scripts/load-test.sh` y `docs/runbooks/load-testing.md` con el escenario
+  25 monitores/5 proyectos y resultados medidos.
+
 ### Añadido (importar/exportar proyectos, 0.1.17)
 
 - Formato JSON universal `monitex.projects` v1 con proyectos y monitores
