@@ -13,6 +13,7 @@ use crate::outbox::{OutboxEntry, OutboxItem};
 use crate::plan::Plan;
 use crate::project::{NewProject, Project};
 use crate::time::Timestamp;
+use crate::user::{SessionContext, User};
 
 /// Error de la capa de almacenamiento.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,6 +62,9 @@ impl MonitorFilter {
 pub trait Store: Clone + Send + Sync + 'static {
     /// Garantiza la cuenta self-hosted y la devuelve.
     async fn bootstrap(&self) -> Result<Account, StorageError>;
+
+    /// Cuenta por id.
+    async fn account(&self, id: AccountId) -> Result<Account, StorageError>;
 
     /// Plan por código.
     async fn plan(&self, code: &str) -> Result<Plan, StorageError>;
@@ -214,4 +218,89 @@ pub trait Store: Clone + Send + Sync + 'static {
         account: AccountId,
         limit: u32,
     ) -> Result<Vec<OutboxEntry>, StorageError>;
+
+    // ---- Cuentas, usuarios y sesiones (F3) ----
+
+    /// Crea un usuario en una cuenta.
+    async fn create_user(
+        &self,
+        account: AccountId,
+        email: &str,
+        password_hash: &str,
+        role: &str,
+    ) -> Result<User, StorageError>;
+
+    /// Busca un usuario por email.
+    async fn user_by_email(&self, email: &str) -> Result<Option<User>, StorageError>;
+
+    /// Usuario y su hash de contraseña (solo para el login).
+    async fn user_credentials(&self, email: &str) -> Result<Option<(User, String)>, StorageError>;
+
+    /// Cambia la contraseña de un usuario.
+    async fn set_user_password(&self, email: &str, password_hash: &str)
+    -> Result<(), StorageError>;
+
+    /// Lista usuarios de una cuenta.
+    async fn list_users(&self, account: AccountId) -> Result<Vec<User>, StorageError>;
+
+    /// Crea una sesión (token ya hasheado).
+    async fn create_session(
+        &self,
+        user: i64,
+        token_hash: &str,
+        created_at: Timestamp,
+        expires_at: Timestamp,
+    ) -> Result<(), StorageError>;
+
+    /// Resuelve usuario + cuenta a partir de un token hasheado no vencido.
+    async fn session_context(
+        &self,
+        token_hash: &str,
+        now: Timestamp,
+    ) -> Result<Option<SessionContext>, StorageError>;
+
+    /// Borra una sesión por token hasheado.
+    async fn delete_session(&self, token_hash: &str) -> Result<(), StorageError>;
+
+    /// Purga sesiones vencidas.
+    async fn purge_expired_sessions(&self, now: Timestamp) -> Result<(), StorageError>;
+
+    /// Cambia el plan de una cuenta (operación de administración).
+    async fn set_account_plan(
+        &self,
+        account: AccountId,
+        plan_code: &str,
+    ) -> Result<(), StorageError>;
+
+    // ---- Consultas de la UI/API (F3) ----
+
+    /// Reemplaza la configuración de un monitor (validada antes).
+    async fn update_monitor(&self, monitor: &Monitor) -> Result<(), StorageError>;
+
+    /// Borra un monitor y su histórico (cascada).
+    async fn delete_monitor(&self, id: MonitorId) -> Result<(), StorageError>;
+
+    /// Cantidad de canales de una cuenta (cuotas).
+    async fn count_channels(&self, account: AccountId) -> Result<i64, StorageError>;
+
+    /// Incidentes recientes de una cuenta con el nombre del monitor.
+    async fn list_incidents(
+        &self,
+        account: AccountId,
+        limit: u32,
+    ) -> Result<Vec<crate::incident::IncidentSummary>, StorageError>;
+
+    /// Últimos chequeos completos de un monitor (para la gráfica).
+    async fn heartbeats(
+        &self,
+        monitor: MonitorId,
+        limit: u32,
+    ) -> Result<Vec<CheckResult>, StorageError>;
+
+    /// Incidentes de un monitor concreto.
+    async fn incidents_for_monitor(
+        &self,
+        monitor: MonitorId,
+        limit: u32,
+    ) -> Result<Vec<crate::incident::IncidentSummary>, StorageError>;
 }

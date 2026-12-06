@@ -5,6 +5,21 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F3 — API, auth y cuotas)
+
+- `monitex-api` (nuevo): `/api/v1` con axum: health, login/logout/me,
+  plan, summary, proyectos, monitores (CRUD + checks + incidentes + canales),
+  incidentes y canales (crear/test/asociar).
+- Auth: contraseñas argon2id, tokens opacos de 32 bytes guardados como
+  SHA-256, sesiones de 30 días y revocación en logout.
+- Cuotas por plan validadas en servidor con `402 plan_limit` y detalle
+  (`limit`, `allowed`, `current`); `account_id` obligatorio en toda consulta.
+- DTOs compartidos en `monitex-core::api_types` (los usará la UI en F4).
+- CLI: `users add/list/set-password`, `accounts show/set-plan`, `--bind`;
+  `run` ahora sirve el motor + outbox + API.
+- 84 tests; e2e con curl: login, CRUD, canal Telegram mock, cuota 402 y
+  revocación de token.
+
 ### Añadido (F2 — alertas reales)
 
 - Canales `telegram` y `email` (SMTP con STARTTLS/implícito/sin TLS), con

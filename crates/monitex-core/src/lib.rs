@@ -17,6 +17,7 @@
 //! y `docs/adr/0001-workspace-y-hexagonal.md`.
 
 pub mod account;
+pub mod api_types;
 pub mod branding;
 pub mod channel;
 pub mod check;
@@ -30,6 +31,7 @@ pub mod project;
 pub mod repo;
 pub mod time;
 pub mod uptime;
+pub mod user;
 
 pub use account::Account;
 pub use branding::BRANDING;
@@ -39,7 +41,9 @@ pub use channel::{
 };
 pub use check::{CheckResult, CheckSnapshot, ErrorKind, ProbeOutcome};
 pub use ids::{AccountId, ChannelId, CheckId, EventId, IncidentId, MonitorId, ProjectId};
-pub use incident::{Incident, IncidentEvent, IncidentEventKind, Transition, decide};
+pub use incident::{
+    Incident, IncidentEvent, IncidentEventKind, IncidentSummary, Transition, decide,
+};
 pub use monitor::{HttpMethod, Monitor, MonitorKind, NewMonitor, ValidationError};
 pub use notification::{
     REMINDER_MINUTES_DEFAULT, RenderedMessage, render_incident_opened, render_incident_resolved,
@@ -50,6 +54,7 @@ pub use plan::Plan;
 pub use project::{NewProject, Project, slugify};
 pub use repo::{MonitorFilter, StorageError, Store};
 pub use time::{Clock, SystemClock, Timestamp, format_duration_ms, format_timestamp};
+pub use user::{ROLE_OWNER, SessionContext, User};
 
 /// Versión semver del producto (la del workspace).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
