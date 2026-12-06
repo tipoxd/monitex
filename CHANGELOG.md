@@ -5,6 +5,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F4 — app de escritorio)
+
+- `monitex-client`: cliente HTTP tipado sobre los DTOs compartidos.
+- `monitex-ui`: UI CPUI con login, dashboard (semáforos, latencia, incidentes),
+  detalle de monitor (pausar, gráfica, chequeos) y canales (probar envío).
+- Hilo HTTP con runtime Tokio + `Waker` de CPUI: la UI nunca se bloquea y se
+  refresca sola cada 30 s; token inválido vuelve al login.
+- Sesión persistida en `~/.config/monitex/session.json` (0600).
+- `monitex-desktop` reducido a abrir la ventana con la UI compartida.
+- Herramienta de capturas deterministas con el render offscreen de CPUI.
+- 87 tests; capturas reales del dashboard, detalle, canales y login.
+
 ### Añadido (F3 — API, auth y cuotas)
 
 - `monitex-api` (nuevo): `/api/v1` con axum: health, login/logout/me,

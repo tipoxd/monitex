@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 monitex-core = { path = "../../crates/monitex-core" }
+monitex-ui = { path = "../../crates/monitex-ui" }
 cpui.workspace = true
 
 [lints]
