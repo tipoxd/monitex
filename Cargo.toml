@@ -61,6 +61,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }
 base64 = "0.22"
+qrcode = { version = "0.14", default-features = false }
 chacha20poly1305 = "0.10"
 rand = "0.8"
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport"] }

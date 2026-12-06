@@ -6,8 +6,8 @@ use monitex_core::api_types::PlanInfoDto;
 
 use crate::format::{clock, latency};
 use crate::widgets::{
-    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, skeleton_channels,
-    skeleton_dashboard, skeleton_detail, sparkline,
+    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, qr_code,
+    skeleton_channels, skeleton_dashboard, skeleton_detail, sparkline,
 };
 use crate::{Action, DragState, MonitexApp, PendingMove, PendingProjectDelete, ServerMode};
 
@@ -1522,7 +1522,15 @@ impl MonitexApp {
                                 action = Some(Action::DisableTwoFactor);
                             }
                         } else if let Some(setup) = &account.setup {
-                            ui.text("Añade este secreto a tu app de autenticación:")
+                            ui.text("Escanea este QR con tu app de autenticación:")
+                                .text_sm()
+                                .muted();
+                            if let Some(qr) = &account.setup_qr {
+                                ui.row().w_fill().justify_center().children(|ui| {
+                                    qr_code(ui, qr, if narrow { 190.0 } else { 220.0 });
+                                });
+                            }
+                            ui.text("Si no puedes escanearlo, añade el secreto a mano:")
                                 .text_sm()
                                 .muted();
                             ui.text(&setup.secret).text_sm();

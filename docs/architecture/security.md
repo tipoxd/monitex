@@ -80,7 +80,8 @@ Basado en [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org
   el primer canal de email activo de la cuenta como servidor SMTP (no se
   reutilizan los destinatarios de alertas).
 - **2FA TOTP**: secreto de 20 bytes (base32) guardado **cifrado** con la clave
-  maestra; códigos de 6 dígitos, periodo 30 s, tolerancia ±1 paso. Activación
+  maestra; códigos de 6 dígitos, periodo 30 s, tolerancia ±1 paso. La app
+  muestra la URI `otpauth://` también como **QR** para escanear con el móvil. Activación
   con confirmación de código; desactivación exige contraseña + código.
 - **Recuperar contraseña**: si el usuario tiene 2FA se pide TOTP (no se manda
   correo); si no, se envía código al email. Con emails inexistentes la respuesta

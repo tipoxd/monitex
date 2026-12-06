@@ -39,7 +39,8 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
   spinner suelto; los botones con acción en curso mantienen su spinner.
 - **Cuenta** (icono de ajustes en la cabecera): email/estado de 2FA, cambio de
   contraseña con código por email o app 2FA, alta/baja de 2FA TOTP y cierre de
-  sesión. El login incluye “¿Olvidaste tu contraseña?” con flujo por código o
+  sesión. Al configurar 2FA se muestra un **QR** (y el secreto/URI como
+  alternativa) para escanearlo con la cámara del móvil. El login incluye “¿Olvidaste tu contraseña?” con flujo por código o
   2FA.
 - **Responsive**: en ventanas de menos de 620 px (móvil) el login ocupa el
   ancho disponible, el dashboard usa dos filas de cabecera y botones

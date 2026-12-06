@@ -438,3 +438,45 @@ pub fn channel_row(
         });
     action
 }
+
+/// Matriz de un código QR (módulos oscuros) lista para dibujar.
+#[derive(Debug, Clone)]
+pub struct QrMatrix {
+    /// Lado en módulos.
+    pub size: usize,
+    /// Módulos en fila (`true` = oscuro).
+    pub cells: Vec<bool>,
+}
+
+/// Genera la matriz QR de un texto (p. ej. la URI `otpauth://`).
+pub fn qr_matrix(text: &str) -> Option<QrMatrix> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let size = code.width();
+    let cells = code
+        .to_colors()
+        .into_iter()
+        .map(|color| matches!(color, qrcode::types::Color::Dark))
+        .collect();
+    Some(QrMatrix { size, cells })
+}
+
+/// Dibuja un QR con fondo blanco y zona de silencio (escaneable en cualquier tema).
+pub fn qr_code(ui: &mut Ui<'_>, qr: &QrMatrix, pixels: f32) {
+    const QUIET: usize = 4;
+    let modules = qr.size + QUIET * 2;
+    let cell = (pixels / modules as f32).floor().max(1.0);
+    let side = cell * modules as f32;
+    let (size, cells) = (qr.size, qr.cells.clone());
+    ui.canvas(side, side).rounded(4.0).paint(move |painter| {
+        painter.rect(Rect::new(0.0, 0.0, side, side), cpui::Color::hex(0xffffff));
+        for row in 0..size {
+            for column in 0..size {
+                if cells[row * size + column] {
+                    let x = (column + QUIET) as f32 * cell;
+                    let y = (row + QUIET) as f32 * cell;
+                    painter.rect(Rect::new(x, y, cell, cell), cpui::Color::hex(0x000000));
+                }
+            }
+        }
+    });
+}

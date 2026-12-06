@@ -208,6 +208,7 @@ pub(crate) struct AccountState {
     pub code: String,
     pub new_password: String,
     pub setup: Option<TwoFactorSetupResponse>,
+    pub setup_qr: Option<crate::widgets::QrMatrix>,
     pub setup_code: String,
     pub disable_password: String,
     pub disable_code: String,
@@ -223,6 +224,7 @@ impl Default for AccountState {
             code: String::new(),
             new_password: String::new(),
             setup: None,
+            setup_qr: None,
             setup_code: String::new(),
             disable_password: String::new(),
             disable_code: String::new(),
@@ -485,6 +487,25 @@ impl MonitexApp {
             app.dash.loading = true;
             app.send(Command::Refresh { session });
         }
+        // Solo para capturas: muestra el QR de ejemplo de configuración 2FA.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("MONITEX_DEV_2FA_QR").is_some() {
+            let secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_owned();
+            let uri = format!(
+                "otpauth://totp/Monitex:glicht8k@proton.me?secret={secret}&issuer=Monitex&algorithm=SHA1&digits=6&period=30"
+            );
+            app.screen = Screen::Account;
+            app.account.loading = false;
+            app.account.info = Some(SecurityInfoResponse {
+                email: "glicht8k@proton.me".to_owned(),
+                two_factor_enabled: false,
+            });
+            app.account.setup_qr = crate::widgets::qr_matrix(&uri);
+            app.account.setup = Some(TwoFactorSetupResponse {
+                secret,
+                otpauth_uri: uri,
+            });
+        }
         // Solo para capturas: abre el modal de borrado con datos de ejemplo.
         #[cfg(debug_assertions)]
         if std::env::var_os("MONITEX_DEV_DELETE_DIALOG").is_some() {
@@ -704,6 +725,7 @@ impl MonitexApp {
             }
             Event::TwoFactorSetup(setup) => {
                 self.account.loading = false;
+                self.account.setup_qr = crate::widgets::qr_matrix(&setup.otpauth_uri);
                 self.account.setup = Some(setup);
             }
             Event::LoginFailed(message) => {

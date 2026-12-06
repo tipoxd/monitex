@@ -5,6 +5,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (QR para 2FA)
+
+- La pantalla Cuenta dibuja un **código QR** de la URI `otpauth://` al
+  configurar 2FA (librería `qrcode`, dibujado con canvas de CPUI: fondo blanco
+  y zona de silencio para que la cámara lo lea en cualquier tema).
+- Se mantiene el secreto y la URI en texto para introducirlo a mano.
+- Verificado decodificando la captura con `zbarimg` (URI correcta).
+- Captura: `docs/assets/2fa-qr.png`.
+
 ### Añadido (seguridad de la cuenta: cambio, recuperación y 2FA)
 
 - API: `forgot-password`, `reset-password`, `security`,
