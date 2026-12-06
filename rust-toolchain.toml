@@ -1,0 +1,7 @@
+[toolchain]
+# CPUI exige Rust 1.89 o superior. Se usa "stable" para no congelar la versión
+# durante el desarrollo inicial; cuando haya colaboradores, fijar la versión
+# exacta (p. ej. channel = "1.90.0") y actualizarla en un PR dedicado.
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

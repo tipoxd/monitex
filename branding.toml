@@ -1,0 +1,35 @@
+# ============================================================================
+#  MARCA DEL PRODUCTO — único archivo que hay que tocar para rebautizar.
+# ============================================================================
+#  "Monitex" es un nombre PROVISIONAL. Todo lo visible al usuario (título de
+#  ventana, About, correos, Telegram, metadatos del instalador) se genera desde
+#  aquí vía crates/monitex-core/build.rs.
+#
+#  Renombrar el producto:
+#    1. Cambia name/slug/identifier/tagline en este archivo.
+#    2. Reemplaza assets/branding/logo.svg, logo-dark.svg e icon-1024.png.
+#    3. `cargo xtask icons` (cuando exista, F5) regenera ico/icns/pngs.
+#    4. Revisa docs/guides/renombrar.md para el cambio profundo (crates,
+#       binarios, paquetes, proyectos Android/iOS).
+#
+#  Detalle completo: docs/architecture/modos-y-planes.md y docs/guides/renombrar.md
+
+[product]
+name = "Monitex"
+slug = "monitex"
+tagline = "Tu panel de uptime: self-hosted o en la nube"
+description = "Vigila APIs, sitios web y proyectos. Avisa por Telegram o email cuando algo se cae."
+identifier = "dev.monitex.app"          # reverse-DNS: macOS/iOS bundle id
+website = "https://github.com/monitex/monitex"
+repository = "https://github.com/monitex/monitex"
+author = "Glicht8k"
+author_email = "glicht8k@proton.me"
+license = "Apache-2.0"
+copyright = "2026 Glicht8k"
+
+[branding]
+accent = "#3B82F6"                      # color principal de la UI y de la marca
+logo = "assets/branding/logo.svg"
+logo_dark = "assets/branding/logo-dark.svg"
+icns = "assets/branding/icon.icns"
+ico = "assets/branding/icon.ico"

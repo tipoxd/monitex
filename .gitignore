@@ -1,0 +1,42 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Entorno y secretos (nunca versionar)
+.env
+.env.*
+!.env.example
+secrets.key
+*.pem
+*.key
+!/assets/**/*.key
+
+# Base de datos local
+*.db
+*.db-wal
+*.db-shm
+/monitex-data/
+
+# Empaquetado / distribución
+/dist/
+*.deb
+*.AppImage
+*.msi
+*.exe
+*.dmg
+*.apk
+*.aab
+
+# Android / iOS
+**/android/.gradle/
+**/android/build/
+**/android/local.properties
+**/ios/DerivedData/
+**/ios/build/
+**/ios/Pods/
+
+# Editores y sistema
+.idea/
+.vscode/
+*.swp
+.DS_Store

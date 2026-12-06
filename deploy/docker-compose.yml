@@ -1,0 +1,28 @@
+# Despliegue con Docker (alternativa a systemd).
+# Uso: docker compose -f deploy/docker-compose.yml up -d
+# Requiere el binario monitex-server (F3).
+
+services:
+  monitex:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: monitex:dev
+    container_name: monitex
+    restart: unless-stopped
+    ports:
+      # Solo loopback: se publica a través del reverse proxy.
+      - "127.0.0.1:8787:8787"
+    env_file:
+      - ./monitex.env
+    volumes:
+      - monitex-data:/data
+    healthcheck:
+      test: ["CMD", "monitex-server", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  monitex-data:

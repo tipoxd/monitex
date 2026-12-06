@@ -1,0 +1,29 @@
+name: Feature
+description: Proponer una funcionalidad o mejora
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema que resuelve
+      description: Describe la necesidad, no solo la solución.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Criterios
+      options:
+        - label: Respeta los modos self-hosted y cloud
+        - label: No añade dependencias pesadas sin justificar
+        - label: Puedo documentarlo en docs/ si se aprueba
