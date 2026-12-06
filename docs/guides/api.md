@@ -96,7 +96,7 @@ curl -s -X POST http://127.0.0.1:8787/api/v1/monitors \
 # Canal Telegram
 curl -s -X POST http://127.0.0.1:8787/api/v1/channels \
   -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"name":"Telegram","config":{"type":"telegram","chat_id":"-1000000000000","silent":false},
+  -d '{"name":"Telegram","config":{"type":"telegram","chat_id":"-1001234567890","silent":false},
        "secret":{"type":"telegram","bot_token":"123456:ABC..."}}'
 
 # Probar y asociar

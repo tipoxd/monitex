@@ -1190,7 +1190,7 @@ impl MonitexApp {
                             if form.kind == 0 {
                                 ui.text("chat_id").text_sm().muted();
                                 ui.text_input(&mut form.chat_id)
-                                    .placeholder("-1000000000000 o -1001234567890");
+                                    .placeholder("-1001234567890 o 123456789");
                                 ui.text("Token del bot").text_sm().muted();
                                 ui.text_input(&mut form.token)
                                     .placeholder("123456:ABC-DEF...");
