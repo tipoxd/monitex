@@ -16,6 +16,25 @@ scripts/package-linux.sh --deb    # además .deb (requiere dpkg-deb, o sea Debia
 | `monitex-server_<ver>_amd64.deb` | binario en `/usr/local/bin`, unit en `/lib/systemd/system`, env de ejemplo en `/etc/monitex` |
 | `monitex-desktop_<ver>_amd64.deb` | binario en `/usr/bin/monitex`, icono SVG y `.desktop` |
 
+## CI de release (F5.1)
+
+`.github/workflows/release.yml` se dispara con un tag `v*` (o a mano):
+
+1. **Linux (ubuntu-22.04)**: instala libs de compilación, `cargo build --release`,
+   genera `.deb` + `.tar.gz` (`scripts/package-linux.sh --deb`) y una AppImage
+   (`scripts/package-appimage.sh`).
+2. **Windows (windows-latest)**: compila `.exe`, intenta instalador NSIS con
+   `cargo-packager` (si falla, no rompe el release) y genera un ZIP portable.
+3. **Release**: publica los artefactos en la GitHub Release del tag.
+
+```bash
+git tag v0.1.0
+git push origin main --tags
+```
+
+Los artefactos quedan también en *Actions → Release → Artifacts* durante 90
+días, incluso sin tag (workflow_dispatch).
+
 ## Aviso de glibc (importante)
 
 Un binario enlazado contra una glibc más nueva **no arranca** en una distro con
@@ -67,10 +86,19 @@ requiere glibc 2.39+ y el host Ubuntu tiene 2.35 (y en el servidor no hay
 librerías de desarrollo X11/Wayland para compilarlo). Se resuelve en CI con un
 runner Ubuntu 22.04.
 
+## Iconos
+
+`scripts/make-icon.py` genera `assets/branding/icon-1024.png`, los PNG 128/256/512
+y `icon.ico` desde el mismo motivo del SVG (sin dependencias). Se usan en los
+`.deb`, la AppImage y el instalador de Windows.
+
 ## Pendiente
 
 - **AppImage**: necesita binario portable (build en distro vieja o con
   `cargo-zigbuild`/musl) + `appimagetool`. Documentado como F5.1.
 - **Windows**: `cargo-packager` en runner Windows (NSIS/MSI). F6.
 - **Android/iOS**: F6/F7 (CPUI + Gradle/Xcode).
-- **CI de release**: matriz Ubuntu/Windows/macOS con `cargo-packager` y firma.
+- **Firma**: los artefactos no están firmados (SmartScreen/Gatekeeper avisarán).
+- **macOS**: `.dmg` con `cargo-packager` en runner macOS (F5.2).
+- **Primera ejecución del workflow**: validar el YAML en el repo real y ajustar
+  nombres de artefactos/NSIS si hiciera falta.

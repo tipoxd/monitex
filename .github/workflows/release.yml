@@ -1,0 +1,90 @@
+name: Release
+
+# Se dispara al empujar un tag `v*` (p. ej. v0.1.0) o a mano.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (.deb, tar.gz, AppImage)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev pkg-config
+      - name: Empaquetar (.deb + tar.gz)
+        run: |
+          chmod +x scripts/package-linux.sh scripts/package-appimage.sh
+          scripts/package-linux.sh --deb
+      - name: AppImage
+        run: scripts/package-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/*.AppImage
+
+  windows:
+    name: Windows (zip + instalador)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilar
+        run: cargo build --release -p monitex-desktop -p monitex-server
+      - name: Instalador NSIS (cargo-packager)
+        continue-on-error: true
+        run: |
+          cargo install cargo-packager --locked
+          cargo packager --release -p monitex-desktop --formats nsis
+      - name: ZIP portable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/monitex.exe dist/
+          Copy-Item target/release/monitex-server.exe dist/
+          Copy-Item README.md dist/
+          Compress-Archive -Path dist/monitex.exe, dist/monitex-server.exe, dist/README.md -DestinationPath dist/monitex-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            dist/monitex-windows-x86_64.zip
+            target/release/*.exe
+
+  release:
+    name: Publicar release
+    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/linux-packages/*.deb
+            artifacts/linux-packages/*.tar.gz
+            artifacts/linux-packages/*.AppImage
+            artifacts/windows-packages/*.zip
+            artifacts/windows-packages/*.exe

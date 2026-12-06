@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (F5.1 — CI de release e iconos)
+
+- Generador de iconos sin dependencias (`scripts/make-icon.py`): PNG 128/256/512,
+  `icon-1024.png` e `icon.ico` a partir del motivo del SVG.
+- `scripts/package-appimage.sh` (AppDir + appimagetool).
+- `scripts/package-linux.sh` instala los iconos PNG en el `.deb` del escritorio.
+- Metadatos `cargo-packager` en `monitex-desktop` (nombre, identificador, iconos).
+- Workflow `release.yml`: jobs Linux (`deb`/`tar.gz`/`AppImage`) y Windows
+  (ZIP + NSIS con `cargo-packager`) que publican al tag `v*`.
+
 ### Añadido (F5 — empaquetado y despliegue)
 
 - `scripts/package-linux.sh`: release + `tar.gz` y `.deb` (en Debian/Ubuntu).

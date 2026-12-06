@@ -93,6 +93,10 @@ EOF
     build_deb "monitex-desktop" "$DESKTOP_PKG" '
         install -Dm755 target/release/monitex "$pkgdir/usr/bin/monitex"
         install -Dm644 assets/branding/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/monitex.svg"
+        for size in 128 256 512; do
+            install -Dm644 "assets/branding/icons/${size}x${size}.png" \
+                "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/monitex.png"
+        done
         mkdir -p "$pkgdir/usr/share/applications"
         printf "%s\n" "[Desktop Entry]" "Type=Application" "Name=Monitex" \
           "Comment=Panel de uptime self-hosted o en la nube" "Exec=monitex" \

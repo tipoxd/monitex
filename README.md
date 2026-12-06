@@ -102,6 +102,17 @@ cargo run -p monitex-server -- --db ./monitex.db --bind 127.0.0.1:8787 run
 # login: POST http://127.0.0.1:8787/api/v1/auth/login
 ```
 
+## Distribución
+
+```bash
+scripts/package-linux.sh          # tar.gz (y .deb en Debian/Ubuntu con --deb)
+scripts/package-appimage.sh       # AppImage del escritorio
+```
+
+En CI, `.github/workflows/release.yml` genera y publica al empujar un tag `v*`:
+`.deb` (servidor y escritorio), `tar.gz`, `AppImage` y ZIP/instalador de
+Windows. Ver [empaquetado](docs/guides/empaquetado.md).
+
 ## Estructura
 
 ```
