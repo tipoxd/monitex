@@ -1,6 +1,6 @@
 //! Pantallas de la app. Cada método se llama desde `MonitexApp::ui`.
 
-use cpui::Ui;
+use cpui::{IconName, Ui};
 use monitex_core::BRANDING;
 use monitex_core::api_types::PlanInfoDto;
 
@@ -25,7 +25,10 @@ impl MonitexApp {
                 .items_center()
                 .children(|ui| {
                     ui.card().w(440).p(24).gap(12).children(|ui| {
-                        ui.heading(BRANDING.product_name);
+                        ui.row().items_center().gap(8).children(|ui| {
+                            ui.icon(IconName::Power);
+                            ui.heading(BRANDING.product_name);
+                        });
                         ui.text(BRANDING.tagline).muted();
                         ui.separator();
                         ui.text("Servidor").text_sm().muted();
@@ -43,6 +46,7 @@ impl MonitexApp {
                             .button("Entrar")
                             .primary()
                             .w_fill()
+                            .icon(IconName::ArrowRight)
                             .loading(loading)
                             .disabled(loading)
                             .clicked()
@@ -77,6 +81,7 @@ impl MonitexApp {
 
         ui.column().w_fill().h_fill().p(24).gap(14).children(|ui| {
             ui.row().w_fill().items_center().gap(10).children(|ui| {
+                ui.icon(IconName::Home);
                 ui.column().gap(2).children(|ui| {
                     ui.heading(BRANDING.product_name);
                     ui.text(format_args!("{email} · {server}"))
@@ -87,25 +92,43 @@ impl MonitexApp {
                 if let Some(summary) = &summary {
                     plan_badges(ui, &summary.plan);
                 }
-                if ui.button("Actualizar").small().clicked() {
+                if ui
+                    .button("Actualizar")
+                    .small()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
                     action = Some(Action::Refresh);
                 }
-                if ui.button("Canales").small().clicked() {
+                if ui.button("Canales").small().icon(IconName::Bell).clicked() {
                     action = Some(Action::OpenChannels);
                 }
-                if ui.button("+ Proyecto").small().ghost().clicked() {
+                if ui
+                    .button("Proyecto")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .clicked()
+                {
                     action = Some(Action::NewProject);
                 }
                 if ui
-                    .button("+ Monitor")
+                    .button("Monitor")
                     .small()
                     .primary()
+                    .icon(IconName::Plus)
                     .disabled(!has_projects)
                     .clicked()
                 {
                     action = Some(Action::NewMonitor);
                 }
-                if ui.button("Salir").small().ghost().clicked() {
+                if ui
+                    .button("Salir")
+                    .small()
+                    .ghost()
+                    .icon(IconName::LogOut)
+                    .clicked()
+                {
                     action = Some(Action::Logout);
                 }
             });
@@ -124,22 +147,62 @@ impl MonitexApp {
                         .description("Pulsa Actualizar o espera a que cargue el panel.");
                 }
                 Some(summary) => {
-                    ui.text("Monitores").text_sm().muted();
+                    ui.row().items_center().gap(6).children(|ui| {
+                        ui.icon(IconName::List);
+                        ui.text("Monitores por proyecto").text_sm().muted();
+                    });
                     ui.scroll().w_fill().max_h(380).gap(8).children(|ui| {
                         if summary.monitors.is_empty() {
                             ui.empty("Aún no hay monitores")
-                                .description("Usa «+ Monitor» para crear el primero.");
+                                .description("Usa «Monitor» para crear el primero.");
                         }
-                        for monitor in &summary.monitors {
-                            let project = summary
-                                .projects
+                        for project in &summary.projects {
+                            let monitors: Vec<_> = summary
+                                .monitors
                                 .iter()
-                                .find(|project| project.id == monitor.project_id)
-                                .map(|project| project.name.as_str())
-                                .unwrap_or("—");
-                            if monitor_card(ui, monitor, project, false) {
-                                action = Some(Action::OpenMonitor(monitor.id));
-                            }
+                                .filter(|monitor| monitor.project_id == project.id)
+                                .collect();
+                            let title = format!(
+                                "{}   ·   {} monitor{}",
+                                project.name,
+                                monitors.len(),
+                                if monitors.len() == 1 { "" } else { "es" }
+                            );
+                            ui.collapsible(title).default_open(true).children(|ui| {
+                                ui.column().w_fill().pl(10).gap(8).children(|ui| {
+                                    if monitors.is_empty() {
+                                        ui.text("Sin monitores en este proyecto").text_sm().muted();
+                                    }
+                                    for monitor in &monitors {
+                                        if monitor_card(ui, monitor, &project.name, false) {
+                                            action = Some(Action::OpenMonitor(monitor.id));
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                        let orphans: Vec<_> = summary
+                            .monitors
+                            .iter()
+                            .filter(|monitor| {
+                                !summary
+                                    .projects
+                                    .iter()
+                                    .any(|project| project.id == monitor.project_id)
+                            })
+                            .collect();
+                        if !orphans.is_empty() {
+                            ui.collapsible(format!("Sin proyecto · {}", orphans.len()))
+                                .default_open(true)
+                                .children(|ui| {
+                                    ui.column().w_fill().pl(10).gap(8).children(|ui| {
+                                        for monitor in &orphans {
+                                            if monitor_card(ui, monitor, "—", false) {
+                                                action = Some(Action::OpenMonitor(monitor.id));
+                                            }
+                                        }
+                                    });
+                                });
                         }
                     });
                     if !summary.incidents.is_empty() {
@@ -169,14 +232,25 @@ impl MonitexApp {
 
         ui.column().w_fill().h_fill().p(24).gap(10).children(|ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
-                if ui.button("← Monitores").small().ghost().clicked() {
+                if ui
+                    .button("Monitores")
+                    .small()
+                    .ghost()
+                    .icon(IconName::ArrowLeft)
+                    .clicked()
+                {
                     action = Some(Action::BackToDashboard);
                 }
                 ui.spacer();
-                if ui.button("Actualizar").small().clicked() {
+                if ui
+                    .button("Actualizar")
+                    .small()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
                     action = Some(Action::RefreshDetail);
                 }
-                if ui.button("Editar").small().clicked() {
+                if ui.button("Editar").small().icon(IconName::Edit).clicked() {
                     action = Some(Action::EditMonitor);
                 }
             });
@@ -188,6 +262,7 @@ impl MonitexApp {
                 }
                 Some(monitor) => {
                     ui.row().items_center().gap(10).children(|ui| {
+                        ui.icon(IconName::Monitor);
                         ui.heading(&monitor.name);
                         match &monitor.last_check {
                             Some(check) if check.ok => {
@@ -228,7 +303,12 @@ impl MonitexApp {
                     }
 
                     let label = if monitor.enabled { "Pausar" } else { "Activar" };
-                    if ui.button(label).small().clicked() {
+                    let icon = if monitor.enabled {
+                        IconName::Pause
+                    } else {
+                        IconName::Play
+                    };
+                    if ui.button(label).small().icon(icon).clicked() {
                         action = Some(Action::ToggleMonitor {
                             id: monitor.id,
                             enabled: !monitor.enabled,
@@ -285,15 +365,33 @@ impl MonitexApp {
             .gap(12)
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    if ui.button("← Monitores").small().ghost().clicked() {
+                    if ui
+                        .button("Monitores")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked()
+                    {
                         action = Some(Action::BackToDashboard);
                     }
+                    ui.icon(IconName::Bell);
                     ui.heading("Canales");
                     ui.spacer();
-                    if ui.button("Actualizar").small().clicked() {
+                    if ui
+                        .button("Actualizar")
+                        .small()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
                         action = Some(Action::RefreshChannels);
                     }
-                    if ui.button("+ Canal").small().primary().clicked() {
+                    if ui
+                        .button("Canal")
+                        .small()
+                        .primary()
+                        .icon(IconName::Plus)
+                        .clicked()
+                    {
                         action = Some(Action::NewChannel);
                     }
                 });
@@ -344,9 +442,16 @@ impl MonitexApp {
             let form = &mut self.project_form;
             ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
                 ui.row().items_center().gap(8).children(|ui| {
-                    if ui.button("← Monitores").small().ghost().clicked() {
+                    if ui
+                        .button("Monitores")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked()
+                    {
                         action = Some(Action::BackToDashboard);
                     }
+                    ui.icon(IconName::Folder);
                     ui.heading("Nuevo proyecto");
                 });
                 show_banner(ui, &banner);
@@ -360,6 +465,7 @@ impl MonitexApp {
                         if ui
                             .button("Crear")
                             .primary()
+                            .icon(IconName::Check)
                             .loading(loading)
                             .disabled(loading)
                             .clicked()
@@ -402,9 +508,20 @@ impl MonitexApp {
 
             ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
                 ui.row().items_center().gap(8).children(|ui| {
-                    if ui.button("← Monitores").small().ghost().clicked() {
+                    if ui
+                        .button("Monitores")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked()
+                    {
                         action = Some(Action::BackToDashboard);
                     }
+                    ui.icon(if editing.is_some() {
+                        IconName::Edit
+                    } else {
+                        IconName::Monitor
+                    });
                     ui.heading(if editing.is_some() {
                         "Editar monitor"
                     } else {
@@ -492,11 +609,12 @@ impl MonitexApp {
                         ui.row().gap(8).children(|ui| {
                             if ui
                                 .button(if editing.is_some() {
-                                    "Guardar cambios"
+                                    "Guardar"
                                 } else {
-                                    "Crear monitor"
+                                    "Crear"
                                 })
                                 .primary()
+                                .icon(IconName::Check)
                                 .loading(loading)
                                 .disabled(loading)
                                 .clicked()
@@ -514,11 +632,12 @@ impl MonitexApp {
                                 ui.spacer();
                                 if ui
                                     .button(if pending_delete {
-                                        "¿Borrar monitor?"
+                                        "¿Borrar?"
                                     } else {
                                         "Borrar"
                                     })
                                     .danger()
+                                    .icon(IconName::Trash)
                                     .disabled(loading)
                                     .clicked()
                                 {
@@ -544,9 +663,16 @@ impl MonitexApp {
             let loading = form.loading;
             ui.column().w_fill().h_fill().p(24).gap(12).children(|ui| {
                 ui.row().items_center().gap(8).children(|ui| {
-                    if ui.button("← Canales").small().ghost().clicked() {
+                    if ui
+                        .button("Canales")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked()
+                    {
                         action = Some(Action::OpenChannels);
                     }
+                    ui.icon(IconName::Bell);
                     ui.heading("Nuevo canal");
                 });
                 show_banner(ui, &banner);
@@ -611,6 +737,7 @@ impl MonitexApp {
                             if ui
                                 .button("Crear canal")
                                 .primary()
+                                .icon(IconName::Check)
                                 .loading(loading)
                                 .disabled(loading)
                                 .clicked()
