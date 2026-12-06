@@ -114,11 +114,7 @@ pub async fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
     Ok(Some(UpdateInfo {
         version,
         tag,
-        notes: release
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
+        notes: clean_notes(release.get("body").and_then(Value::as_str).unwrap_or("")),
         asset: asset
             .get("name")
             .and_then(Value::as_str)
@@ -134,6 +130,30 @@ pub async fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
             .and_then(Value::as_str)
             .map(str::to_owned),
     }))
+}
+
+/// Limpia las notas de GitHub (quita el enlace "Full Changelog" y markdown
+/// básico) para mostrarlas en el diálogo.
+fn clean_notes(body: &str) -> String {
+    let mut notes = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.to_lowercase().contains("full changelog") {
+            continue;
+        }
+        let line = line.replace("**", "").replace("`", "");
+        notes.push(line);
+    }
+    let text = notes.join("\n").trim().to_owned();
+    if text.is_empty() {
+        "Mejoras y correcciones.".to_owned()
+    } else if text.chars().count() > 1200 {
+        let mut short: String = text.chars().take(1200).collect();
+        short.push('…');
+        short
+    } else {
+        text
+    }
 }
 
 fn parts(version: &str) -> Vec<u64> {
@@ -411,6 +431,14 @@ pub async fn install(info: &UpdateInfo) -> Result<InstallOutcome, String> {
 #[cfg(test)]
 mod tests {
     use super::is_newer;
+
+    #[test]
+    fn notas_limpias() {
+        let notes =
+            super::clean_notes("**Full Changelog**: https://x/y\n- Arreglo **importante**\n");
+        assert_eq!(notes, "- Arreglo importante");
+        assert_eq!(super::clean_notes(""), "Mejoras y correcciones.");
+    }
 
     #[test]
     fn semver() {

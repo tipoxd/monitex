@@ -5,6 +5,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Mejorado (notas de la release, 0.1.10)
+
+- El diálogo de actualización quita el enlace "Full Changelog" y el markdown
+  básico de las notas; si no hay notas muestra un texto por defecto.
+- Versión 0.1.10 / versionCode 12 para validar el auto-update desde 0.1.9.
+
 ### Corregido (restauración de sesión Android, 0.1.9)
 
 - La sesión se carga en el primer frame de la UI: en Android `getFilesDir()`
