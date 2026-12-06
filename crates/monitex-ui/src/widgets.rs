@@ -1,6 +1,6 @@
 //! Widgets reutilizables (se envuelven aquí para amortiguar cambios de CPUI).
 
-use cpui::{Rect, Sizing, Ui};
+use cpui::{IconName, Rect, Sizing, Ui};
 use monitex_core::api_types::{ChannelDto, HeartbeatDto, IncidentDto, LastCheckDto, MonitorDto};
 
 use crate::format::{age, clock, duration, latency};
@@ -59,7 +59,12 @@ pub fn monitor_card(
                 });
             }
             badge_monitor(ui, monitor);
-            if ui.button("Detalle").small().clicked() {
+            if ui
+                .button("Detalle")
+                .small()
+                .icon(IconName::ArrowRight)
+                .clicked()
+            {
                 open = true;
             }
         });
@@ -246,11 +251,21 @@ pub fn channel_row(
             } else {
                 ui.badge("pausado").warning();
             }
-            if ui.button("Probar").small().clicked() {
+            if ui.button("Probar").small().icon(IconName::Send).clicked() {
                 action = Some(ChannelRowAction::Test);
             }
-            let toggle_label = if channel.enabled { "Pausar" } else { "Activar" };
-            if ui.button(toggle_label).small().ghost().clicked() {
+            let (toggle_label, toggle_icon) = if channel.enabled {
+                ("Pausar", IconName::Pause)
+            } else {
+                ("Activar", IconName::Play)
+            };
+            if ui
+                .button(toggle_label)
+                .small()
+                .ghost()
+                .icon(toggle_icon)
+                .clicked()
+            {
                 action = Some(ChannelRowAction::Toggle);
             }
             if ui
@@ -261,6 +276,7 @@ pub fn channel_row(
                 })
                 .small()
                 .danger()
+                .icon(IconName::Trash)
                 .clicked()
             {
                 action = Some(ChannelRowAction::Delete);

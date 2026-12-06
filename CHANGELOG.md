@@ -5,6 +5,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (UI: iconos y proyectos colapsables)
+
+- Icono de página y de acción en dashboard, detalle, canales, login y
+  formularios (CPUI `IconName`).
+- El dashboard agrupa los monitores por proyecto en secciones colapsables
+  (plegables/expandibles, contador de monitores, estado recordado en sesión).
+- Capturas actualizadas (`docs/assets/f4-*.png`).
+
 ### Corregido (portapapeles en Linux/Wayland)
 
 - Ctrl+V no pegaba nada: CPUI 0.1.3 crea su ventana X11 de portapapeles como

@@ -26,7 +26,7 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
 | Pantalla | Qué muestra |
 |---|---|
 | **Login** | Servidor + credenciales; error visible; spinner mientras entra |
-| **Dashboard** | Plan y cuotas, monitores con semáforo/latencia/último chequeo, incidentes recientes, botones Actualizar/Canales/Salir |
+| **Dashboard** | Plan y cuotas; monitores **agrupados por proyecto en secciones colapsables** con contador; incidentes recientes; iconos en todas las acciones |
 | **Detalle** | Estado, configuración, pausar/activar, gráfica de latencia, incidentes y lista de chequeos |
 | **Canales** | Canales configurados, tipo, secreto cifrado, **Probar**, activar/pausar y borrar |
 | **Formularios** | Nuevo proyecto, nuevo/editar monitor (con canales de alerta), nuevo canal (Telegram/email) |
@@ -34,6 +34,10 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
 ![Detalle de monitor](../assets/f4-detalle.png)
 
 - El dashboard se refresca solo cada 30 s (y a mano con *Actualizar*).
+- Cada proyecto es una sección plegable (`ui.collapsible`) con sus monitores
+  dentro; se recuerda el estado mientras la app está abierta.
+- Todas las pantallas y botones principales llevan icono (Home, Bell, Monitor,
+  Plus, Refresh, Edit, Trash, Send, Play/Pause, LogOut…).
 - La UI nunca bloquea: las peticiones van por un hilo con runtime Tokio y
   despiertan la ventana con el `Waker` de CPUI (`src/worker.rs`).
 - Estados: `OK`, `CAÍDO`, `sin datos`, `pausado`; errores como banner rojo.
