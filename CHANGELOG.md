@@ -5,6 +5,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (eliminar proyectos)
+
+- Botón de papelera en cada cabecera de proyecto del dashboard.
+- Si el proyecto está vacío: diálogo de confirmación simple. Si tiene
+  monitores: **modal con resumen** (cuántos y cuáles se eliminarán) antes de
+  confirmar.
+- API: `DELETE /projects/{id}?with_monitors=true` borra el proyecto y sus
+  monitores en cascada; sin el parámetro sigue devolviendo 409.
+- Cliente/worker: `DeleteProject`; refresco del dashboard tras borrar.
+- Test de API para el borrado en cascada.
+
 ### Añadido (skeletons de carga)
 
 - Componente `skeleton` con pulso animado (canvas + `muted_foreground`) y

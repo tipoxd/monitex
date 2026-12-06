@@ -107,6 +107,8 @@ pub(crate) enum Action {
     ConfirmPendingMove,
     /// Cancelar el movimiento pendiente.
     CancelPendingMove,
+    /// Confirmar el borrado del proyecto pendiente.
+    ConfirmDeleteProject,
     Logout,
 }
 
@@ -301,6 +303,14 @@ pub(crate) struct DragState {
     pub active: bool,
 }
 
+/// Borrado de proyecto pendiente de confirmación en el diálogo.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingProjectDelete {
+    pub project_id: i64,
+    pub name: String,
+    pub monitors: Vec<String>,
+}
+
 /// Movimiento pendiente de confirmar porque dejaría un proyecto vacío.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingMove {
@@ -327,6 +337,8 @@ pub struct MonitexApp {
     pub(crate) collapsed_projects: BTreeSet<i64>,
     pub(crate) drag: Option<DragState>,
     pub(crate) pending_move: Option<PendingMove>,
+    pub(crate) pending_project_delete: Option<PendingProjectDelete>,
+    pub(crate) dev_open_delete_dialog: bool,
     pub(crate) project_rects: Vec<(cpui::Rect, i64)>,
     command_tx: Sender<Command>,
     event_rx: Receiver<Event>,
@@ -368,6 +380,8 @@ impl MonitexApp {
             collapsed_projects: BTreeSet::new(),
             drag: None,
             pending_move: None,
+            pending_project_delete: None,
+            dev_open_delete_dialog: false,
             project_rects: Vec::new(),
             command_tx,
             event_rx,
@@ -388,6 +402,17 @@ impl MonitexApp {
             app.screen = Screen::Dashboard;
             app.dash.loading = true;
             app.send(Command::Refresh { session });
+        }
+        // Solo para capturas: abre el modal de borrado con datos de ejemplo.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("MONITEX_DEV_DELETE_DIALOG").is_some() {
+            app.screen = Screen::Dashboard;
+            app.pending_project_delete = Some(PendingProjectDelete {
+                project_id: 1,
+                name: "APIs Laravel".to_owned(),
+                monitors: vec!["api-pagos".to_owned(), "web-caida".to_owned()],
+            });
+            app.dev_open_delete_dialog = true;
         }
         #[cfg(feature = "android-demo")]
         if let (Some(server), Some(email), Some(password)) = (
@@ -909,6 +934,19 @@ impl MonitexApp {
                 self.pending_move = None;
                 self.banner = None;
             }
+            Action::ConfirmDeleteProject => {
+                let Some(pending) = self.pending_project_delete.take() else {
+                    return;
+                };
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.banner = Some((format!("eliminando «{}»…", pending.name), true));
+                self.send(Command::DeleteProject {
+                    session,
+                    project_id: pending.project_id,
+                });
+            }
             Action::Logout => {
                 if let Some(session) = self.session.take() {
                     self.send(Command::Logout { session });
@@ -924,6 +962,7 @@ impl MonitexApp {
                 self.collapsed_projects.clear();
                 self.drag = None;
                 self.pending_move = None;
+                self.pending_project_delete = None;
                 self.project_rects.clear();
                 self.banner = None;
             }

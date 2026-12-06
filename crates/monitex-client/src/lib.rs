@@ -203,9 +203,13 @@ impl Client {
     ///
     /// # Errores
     /// Devuelve [`ClientError`] si el proyecto tiene monitores o no existe.
-    pub async fn delete_project(&self, id: i64) -> Result<(), ClientError> {
-        self.call_empty(Method::DELETE, &format!("/projects/{id}"))
-            .await
+    pub async fn delete_project(&self, id: i64, with_monitors: bool) -> Result<(), ClientError> {
+        let path = if with_monitors {
+            format!("/projects/{id}?with_monitors=true")
+        } else {
+            format!("/projects/{id}")
+        };
+        self.call_empty(Method::DELETE, &path).await
     }
 
     /// `GET /monitors`.

@@ -80,6 +80,13 @@ pub enum Command {
         /// Proyecto origen que quedará vacío (se borra si existe).
         delete_project: Option<i64>,
     },
+    /// Borrar un proyecto (y sus monitores).
+    DeleteProject {
+        /// Sesión.
+        session: Session,
+        /// Proyecto.
+        project_id: i64,
+    },
     /// Borrar un monitor.
     DeleteMonitor {
         /// Sesión.
@@ -337,13 +344,27 @@ async fn execute(command: Command) -> Vec<Event> {
                 Ok(_) => {
                     let mut message = "monitor movido".to_owned();
                     if let Some(project) = delete_project
-                        && api.delete_project(project).await.is_ok()
+                        && api.delete_project(project, true).await.is_ok()
                     {
                         message = "monitor movido y proyecto vacío eliminado".to_owned();
                     }
                     refresh_dashboard(&api, &message).await
                 }
                 Err(error) => vec![Event::Error(format!("no se pudo mover: {error}"))],
+            }
+        }
+        Command::DeleteProject {
+            session,
+            project_id,
+        } => {
+            let api = client(&session);
+            match api.delete_project(project_id, true).await {
+                Ok(()) => refresh_dashboard(&api, "proyecto eliminado").await,
+                Err(error) => {
+                    vec![Event::Error(format!(
+                        "no se pudo eliminar el proyecto: {error}"
+                    ))]
+                }
             }
         }
         Command::DeleteMonitor {

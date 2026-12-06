@@ -548,3 +548,76 @@ async fn mueve_monitor_y_borra_proyecto_vacio() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn borra_proyecto_con_monitores_con_with_monitors() {
+    let (app, _store, _account, token) = setup().await;
+    let project: ProjectDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/projects",
+                &token,
+                Some(serde_json::json!({ "name": "Con monitores" }).to_string()),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let _monitor: MonitorDto = json(
+        app.clone()
+            .oneshot(authed(
+                "POST",
+                "/api/v1/monitors",
+                &token,
+                Some(
+                    serde_json::json!({
+                        "project_id": project.id,
+                        "name": "se-va",
+                        "kind": "http",
+                        "target": "https://ejemplo.com",
+                        "interval_s": 60
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    // Sin el parámetro, 409.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/projects/{}", project.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    // Con with_monitors, borra proyecto y monitor en cascada.
+    let response = app
+        .clone()
+        .oneshot(authed(
+            "DELETE",
+            &format!("/api/v1/projects/{}?with_monitors=true", project.id),
+            &token,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let monitors: Vec<MonitorDto> = json(
+        app.clone()
+            .oneshot(authed("GET", "/api/v1/monitors", &token, None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(monitors.is_empty());
+}

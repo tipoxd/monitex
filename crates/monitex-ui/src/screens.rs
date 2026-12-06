@@ -9,7 +9,7 @@ use crate::widgets::{
     ChannelRowAction, channel_row, check_row, incident_row, monitor_card, skeleton_channels,
     skeleton_dashboard, skeleton_detail, sparkline,
 };
-use crate::{Action, DragState, MonitexApp, PendingMove, ServerMode};
+use crate::{Action, DragState, MonitexApp, PendingMove, PendingProjectDelete, ServerMode};
 
 impl MonitexApp {
     pub(crate) fn login_ui(&mut self, ui: &mut Ui<'_>) {
@@ -120,6 +120,7 @@ impl MonitexApp {
         let mut project_rects: Vec<(cpui::Rect, i64)> = Vec::new();
         let mut pressed_monitor: Option<(i64, i64)> = None;
         let mut toggle_project: Option<i64> = None;
+        let mut delete_request: Option<(i64, String, Vec<String>)> = None;
         let narrow = ui.available_width() < 620.0;
 
         ui.column()
@@ -341,6 +342,24 @@ impl MonitexApp {
                                         ui.text("suelta aquí").text_sm().muted();
                                     }
                                     ui.spacer();
+                                    if ui
+                                        .button("Eliminar proyecto")
+                                        .small()
+                                        .ghost()
+                                        .icon_only()
+                                        .icon(IconName::Trash)
+                                        .tooltip("Eliminar proyecto")
+                                        .clicked()
+                                    {
+                                        delete_request = Some((
+                                            project.id,
+                                            project.name.clone(),
+                                            monitors
+                                                .iter()
+                                                .map(|monitor| monitor.name.clone())
+                                                .collect(),
+                                        ));
+                                    }
                                 });
                             project_rects.push((response.rect(), project.id));
                             if response.clicked() && dragging.is_none() {
@@ -402,6 +421,49 @@ impl MonitexApp {
                 }
             }
         });
+
+        if let Some((project_id, name, monitors)) = delete_request {
+            self.pending_project_delete = Some(PendingProjectDelete {
+                project_id,
+                name,
+                monitors,
+            });
+            ui.open_dialog("delete-project");
+        }
+        if self.dev_open_delete_dialog {
+            ui.open_dialog("delete-project");
+            self.dev_open_delete_dialog = false;
+        }
+        if let Some(pending) = self.pending_project_delete.clone() {
+            let description = if pending.monitors.is_empty() {
+                "El proyecto está vacío. Esta acción no se puede deshacer.".to_owned()
+            } else {
+                format!(
+                    "Se eliminarán también {} monitor{}: {}. Esta acción no se puede deshacer.",
+                    pending.monitors.len(),
+                    if pending.monitors.len() == 1 {
+                        ""
+                    } else {
+                        "es"
+                    },
+                    pending.monitors.join(", ")
+                )
+            };
+            let confirmed = ui
+                .alert_dialog(
+                    "delete-project",
+                    format_args!("¿Eliminar «{}»?", pending.name),
+                )
+                .description(description)
+                .confirm("Eliminar")
+                .danger()
+                .confirmed();
+            if confirmed {
+                self.handle_action(Action::ConfirmDeleteProject);
+            } else if !ui.is_dialog_open("delete-project") {
+                self.pending_project_delete = None;
+            }
+        }
 
         if let Some(id) = toggle_project
             && !self.collapsed_projects.remove(&id)
