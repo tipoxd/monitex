@@ -66,10 +66,45 @@ Volumen `monitex-data` para `/data` (SQLite + clave). Ver
 4. Migraciones: el binario migra solo al arrancar; antes de actualizar en
    producción, **backup** (ver `runbooks/backup-restore.md`).
 
-## 6. Servidor de pruebas actual
+## 6. Despliegue en el servidor de pruebas (F5, sin root)
 
-- SSH: `glicht8k@192.168.100.31` (Ubuntu 22.04, sin Rust instalado aún).
-- Plan: instalar rustup + toolchain, compilar `monitex-server`, correrlo con
-  systemd; la UI se compila ahí y se abre por X11 forwarding o se copia el
-  binario al equipo local.
-- Pendiente en F5: script `deploy/provision.sh` que hace todo esto de una vez.
+Servidor: `glicht8k@192.168.100.31` (Ubuntu 22.04, Rust instalado por rustup,
+sin X11/Wayland). El usuario **no tiene sudo sin contraseña**, así que se usa un
+servicio de **systemd de usuario**:
+
+```bash
+# en el servidor
+mkdir -p ~/.local/bin ~/.config/monitex ~/.local/share/monitex
+cp ~/monitex/target/release/monitex-server ~/.local/bin/
+# ~/.config/monitex/monitex.env:
+#   MONITEX_BIND=0.0.0.0:8787   (LAN de pruebas; en producción loopback+proxy)
+#   MONITEX_DB=$HOME/.local/share/monitex/monitex.db
+#   MONITEX_SECRET_KEY=<openssl rand -base64 32>
+cp deploy/monitex-user.service ~/.config/systemd/user/monitex.service
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+systemctl --user daemon-reload
+systemctl --user enable --now monitex
+curl -s http://127.0.0.1:8787/api/v1/health
+```
+
+Detalle importante: sin `loginctl enable-linger` (necesita root) el servicio se
+detiene al cerrar la última sesión del usuario. Para producción usar la unidad
+del sistema (`deploy/monitex.service`) o pedir `linger` al administrador.
+
+El binario se compila **en el servidor** para que la glibc coincida (ver
+[empaquetado.md](empaquetado.md)). La app de escritorio se usa desde el equipo
+local apuntando a `http://192.168.100.31:8787` (la UI contra el servidor
+remoto está verificada).
+
+Resultado en el servidor de pruebas:
+
+- Servicio `monitex.service` de usuario **active**, con `loginctl enable-linger`
+  activado (sobrevive al cierre de sesión SSH).
+- API escuchando en `0.0.0.0:8787` (solo LAN de pruebas; sin TLS).
+- Cuenta `admin@monitex.lan` creada (contraseña fuera del repositorio).
+- Motor comprobando `https://example.com` (último chequeo OK, ~533 ms).
+
+## 7. Empaquetado
+
+`scripts/package-linux.sh` genera tar.gz y (en Debian/Ubuntu) `.deb`.
+Ver [empaquetado.md](empaquetado.md). Windows/Android en F6.

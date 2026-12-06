@@ -4,7 +4,7 @@
 Node…), páginas web y proyectos, y avisa por Telegram o email cuando algo se
 cae.
 
-> **Estado: F4 (app de escritorio funcionando contra la API).** El nombre y el logo son provisionales y
+> **Estado: F5 (servidor desplegado en pruebas + paquetes Linux).** El nombre y el logo son provisionales y
 > se cambian en `branding.toml` + `assets/branding/` (ver
 > [docs/guides/renombrar.md](docs/guides/renombrar.md)).
 
@@ -19,6 +19,7 @@ cae.
 | **F2** ✅ | Alertas Telegram + SMTP, secretos cifrados y outbox con reintentos |
 | **F3** ✅ | API HTTP `/api/v1`, login por token, cuotas por plan |
 | **F4** ✅ | UI de escritorio CPUI: login, dashboard, detalle, canales y formularios |
+| **F5** ✅ | Servidor en systemd (pruebas LAN) + tar.gz y .deb del servidor; UI empaquetada pendiente de CI Ubuntu |
 | **F2** | Alertas Telegram + SMTP con outbox y reintentos |
 | **F3** | API `/api/v1`, autenticación, cuentas y planes |
 | **F4** | UI de escritorio completa (Linux primero) |
@@ -73,6 +74,11 @@ cargo run -p monitex-server -- --db ./monitex.db channels add-telegram \
 cargo run -p monitex-server -- --db ./monitex.db channels link 1 1
 cargo run -p monitex-server -- --db ./monitex.db channels test 1
 ```
+
+Servidor de pruebas: `http://192.168.100.31:8787` (LAN, systemd de usuario).
+Paquetes: `dist/monitex-linux-0.1.0-x86_64.tar.gz` y
+`dist/monitex-server_0.1.0_amd64.deb`. Detalle:
+[empaquetado](docs/guides/empaquetado.md).
 
 Guías: [empezar](docs/guides/getting-started.md) ·
 [CLI del servidor](docs/guides/uso-cli.md) · [API HTTP](docs/guides/api.md) ·
