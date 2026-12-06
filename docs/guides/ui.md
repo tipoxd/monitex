@@ -34,6 +34,9 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
 ![Detalle de monitor](../assets/f4-detalle.png)
 
 - El dashboard se refresca solo cada 30 s (y a mano con *Actualizar*).
+- **Carga**: mientras llegan los datos se muestran *skeletons* con pulso
+  (tarjetas de monitor, filas de canal y cuerpo del detalle) en vez de un
+  spinner suelto; los botones con acción en curso mantienen su spinner.
 - **Responsive**: en ventanas de menos de 620 px (móvil) el login ocupa el
   ancho disponible, el dashboard usa dos filas de cabecera y botones
   solo-icono, las tarjetas de monitor ocultan la columna de latencia y los

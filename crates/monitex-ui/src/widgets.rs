@@ -19,6 +19,108 @@ pub fn status_dot(ui: &mut Ui<'_>, last: Option<&LastCheckDto>) {
         });
 }
 
+/// Bloque gris con pulso mientras se cargan datos.
+pub fn skeleton(ui: &mut Ui<'_>, width: impl Into<Sizing>, height: f32) {
+    let color = ui.theme().muted_foreground;
+    let phase = (ui.elapsed().as_secs_f32() * 2.2).sin() * 0.5 + 0.5;
+    let alpha = 0.14 + 0.14 * phase;
+    ui.canvas(width, height).rounded(6.0).paint(move |painter| {
+        let (w, h) = painter.size();
+        painter.rounded(Rect::new(0.0, 0.0, w, h), 6.0, color.alpha(alpha));
+    });
+    ui.request_repaint();
+}
+
+/// Tarjeta de monitor en estado de carga.
+pub fn skeleton_monitor_card(ui: &mut Ui<'_>) {
+    let theme = ui.theme();
+    ui.row()
+        .w_fill()
+        .p(12)
+        .gap(12)
+        .rounded(10)
+        .bg(theme.surface)
+        .items_center()
+        .children(|ui| {
+            skeleton(ui, 10.0, 10.0);
+            skeleton(ui, 18.0, 18.0);
+            ui.column().w(Sizing::FILL).gap(6).children(|ui| {
+                skeleton(ui, 150.0, 14.0);
+                skeleton(ui, Sizing::FILL, 10.0);
+            });
+            skeleton(ui, 70.0, 24.0);
+            skeleton(ui, 64.0, 26.0);
+        });
+}
+
+/// Fila de canal en estado de carga.
+pub fn skeleton_channel_row(ui: &mut Ui<'_>) {
+    let theme = ui.theme();
+    ui.row()
+        .w_fill()
+        .p(12)
+        .gap(10)
+        .rounded(10)
+        .bg(theme.surface)
+        .items_center()
+        .children(|ui| {
+            ui.column().w(Sizing::FILL).gap(6).children(|ui| {
+                skeleton(ui, 140.0, 14.0);
+                skeleton(ui, 220.0, 10.0);
+            });
+            skeleton(ui, 74.0, 20.0);
+            skeleton(ui, 64.0, 20.0);
+            skeleton(ui, 40.0, 26.0);
+            skeleton(ui, 40.0, 26.0);
+        });
+}
+
+/// Contenido del dashboard en estado de carga (la cabecera ya está dibujada).
+pub fn skeleton_dashboard(ui: &mut Ui<'_>) {
+    ui.column().w_fill().gap(8).children(|ui| {
+        ui.row().items_center().gap(6).children(|ui| {
+            skeleton(ui, 16.0, 16.0);
+            skeleton(ui, 190.0, 12.0);
+        });
+        for _ in 0..2 {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                skeleton(ui, 18.0, 18.0);
+                skeleton(ui, 170.0, 18.0);
+                skeleton(ui, 24.0, 16.0);
+            });
+            skeleton_monitor_card(ui);
+        }
+    });
+}
+
+/// Lista de canales en estado de carga.
+pub fn skeleton_channels(ui: &mut Ui<'_>) {
+    for _ in 0..3 {
+        skeleton_channel_row(ui);
+    }
+}
+
+/// Cuerpo del detalle en estado de carga (la cabecera ya está dibujada).
+pub fn skeleton_detail(ui: &mut Ui<'_>) {
+    ui.row().items_center().gap(10).children(|ui| {
+        skeleton(ui, 24.0, 24.0);
+        skeleton(ui, 180.0, 22.0);
+        skeleton(ui, 56.0, 20.0);
+    });
+    skeleton(ui, Sizing::FILL, 12.0);
+    skeleton(ui, 260.0, 10.0);
+    ui.separator();
+    skeleton(ui, Sizing::FILL, 90.0);
+    ui.separator();
+    for _ in 0..4 {
+        ui.row().gap(10).children(|ui| {
+            skeleton(ui, 34.0, 18.0);
+            skeleton(ui, 70.0, 12.0);
+            skeleton(ui, 54.0, 12.0);
+        });
+    }
+}
+
 /// Resultado de una tarjeta de monitor.
 pub struct MonitorCard {
     /// Se pulsó "Detalle".
