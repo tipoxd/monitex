@@ -70,6 +70,7 @@ jobs:
   android:
     name: Android (APK arm64)
     runs-on: ubuntu-22.04
+    environment: Firmas
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v4
