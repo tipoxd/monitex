@@ -5,6 +5,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Mejorado (distribución de acciones, 0.1.13)
+
+- Cabecera móvil simplificada: una acción primaria **Monitor** y un menú **Más**
+  (Actualizar, Canales, Nuevo proyecto, Cuenta, Salir) en vez de cuatro iconos
+  amontonados; el plan y el contador pasan a la línea del título.
+- Escritorio: acciones principales visibles (Actualizar, Canales, Monitor) y
+  secundarias en el menú **Más**.
+- Iconos con tooltip y menús con etiquetas; objetivos táctiles sin solaparse.
+- Versión 0.1.13 / versionCode 15.
+
 ### Corregido (tarjetas móviles, 0.1.12)
 
 - El badge de estado y el botón **Detalle** tienen ancho reservado: quedan

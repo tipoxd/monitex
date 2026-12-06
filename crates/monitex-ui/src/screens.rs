@@ -160,6 +160,11 @@ impl MonitexApp {
                     ui.heading(BRANDING.product_name);
                     if narrow {
                         ui.text(&email).text_sm().muted();
+                        if let Some(summary) = &summary {
+                            ui.row().items_center().gap(6).children(|ui| {
+                                plan_badges(ui, &summary.plan);
+                            });
+                        }
                     } else {
                         ui.text(format_args!("{email} · {server}"))
                             .text_sm()
@@ -168,17 +173,42 @@ impl MonitexApp {
                 });
                 ui.spacer();
                 if narrow {
+                    // Una acción primaria visible + menú de desbordamiento:
+                    // menos ruido y objetivos táctiles claros.
                     if ui
-                        .button("Salir")
-                        .small()
-                        .ghost()
-                        .icon_only()
-                        .tooltip("Salir")
-                        .icon(IconName::LogOut)
+                        .button("Monitor")
+                        .primary()
+                        .icon(IconName::Plus)
+                        .disabled(!has_projects)
                         .clicked()
                     {
-                        action = Some(Action::Logout);
+                        action = Some(Action::NewMonitor);
                     }
+                    let more = ui
+                        .button("Más")
+                        .small()
+                        .icon_only()
+                        .tooltip("Más acciones")
+                        .icon(IconName::More)
+                        .response();
+                    ui.dropdown_menu(&more).children(|ui| {
+                        if ui.menu_item("Actualizar").clicked() {
+                            action = Some(Action::Refresh);
+                        }
+                        if ui.menu_item("Canales").clicked() {
+                            action = Some(Action::OpenChannels);
+                        }
+                        if ui.menu_item("Nuevo proyecto").clicked() {
+                            action = Some(Action::NewProject);
+                        }
+                        if ui.menu_item("Cuenta").clicked() {
+                            action = Some(Action::OpenAccount);
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("Salir").danger().clicked() {
+                            action = Some(Action::Logout);
+                        }
+                    });
                 } else {
                     if let Some(summary) = &summary {
                         plan_badges(ui, &summary.plan);
@@ -195,15 +225,6 @@ impl MonitexApp {
                         action = Some(Action::OpenChannels);
                     }
                     if ui
-                        .button("Proyecto")
-                        .small()
-                        .ghost()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        action = Some(Action::NewProject);
-                    }
-                    if ui
                         .button("Monitor")
                         .small()
                         .primary()
@@ -213,76 +234,27 @@ impl MonitexApp {
                     {
                         action = Some(Action::NewMonitor);
                     }
-                    if ui
-                        .button("Cuenta")
+                    let more = ui
+                        .button("Más")
                         .small()
-                        .ghost()
-                        .icon(IconName::Settings)
-                        .clicked()
-                    {
-                        action = Some(Action::OpenAccount);
-                    }
-                    if ui
-                        .button("Salir")
-                        .small()
-                        .ghost()
-                        .icon(IconName::LogOut)
-                        .clicked()
-                    {
-                        action = Some(Action::Logout);
-                    }
+                        .icon_only()
+                        .tooltip("Más acciones")
+                        .icon(IconName::More)
+                        .response();
+                    ui.dropdown_menu(&more).children(|ui| {
+                        if ui.menu_item("Nuevo proyecto").clicked() {
+                            action = Some(Action::NewProject);
+                        }
+                        if ui.menu_item("Cuenta").clicked() {
+                            action = Some(Action::OpenAccount);
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("Salir").danger().clicked() {
+                            action = Some(Action::Logout);
+                        }
+                    });
                 }
             });
-            if narrow {
-                ui.row().w_fill().items_center().gap(6).children(|ui| {
-                    if let Some(summary) = &summary {
-                        plan_badges(ui, &summary.plan);
-                    }
-                    ui.spacer();
-                    if ui
-                        .button("Actualizar")
-                        .small()
-                        .icon_only()
-                        .tooltip("Actualizar")
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        action = Some(Action::Refresh);
-                    }
-                    if ui
-                        .button("Canales")
-                        .small()
-                        .icon_only()
-                        .tooltip("Canales")
-                        .icon(IconName::Bell)
-                        .clicked()
-                    {
-                        action = Some(Action::OpenChannels);
-                    }
-                    if ui
-                        .button("Proyecto")
-                        .small()
-                        .icon_only()
-                        .tooltip("Proyecto")
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        action = Some(Action::NewProject);
-                    }
-                    if ui
-                        .button("Monitor")
-                        .small()
-                        .primary()
-                        .icon_only()
-                        .tooltip("Monitor")
-                        .icon(IconName::Plus)
-                        .disabled(!has_projects)
-                        .clicked()
-                    {
-                        action = Some(Action::NewMonitor);
-                    }
-                });
-            }
 
             show_banner(ui, &banner);
 
