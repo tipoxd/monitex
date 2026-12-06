@@ -1,4 +1,4 @@
-//! Diagnóstico: lee el portapapeles a través de CPUI y lo imprime.
+//! Diagnóstico: lee el portapapeles por CPUI (Ctrl+V usa el mismo camino).
 
 use cpui::{Context, Offscreen, Theme};
 
@@ -8,7 +8,9 @@ struct Probe {
 
 impl cpui::App for Probe {
     fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
-        self.text = ui.clipboard_text();
+        if self.text.is_none() {
+            self.text = ui.clipboard_text();
+        }
         ui.text("probe");
     }
 }
