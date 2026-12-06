@@ -14,3 +14,7 @@ monitex-ui = { path = "../../crates/monitex-ui" }
 
 [lints.rust]
 unsafe_code = "allow"
+
+[features]
+# Build de validación en emulador: login automático.
+android-demo = ["monitex-ui/android-demo"]

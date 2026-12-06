@@ -121,6 +121,37 @@ Detalles:
 - Firma de depuración: Android avisará de "app desconocida" y Play Protect;
   es normal al instalar por APK.
 
+### Validar en el emulador (sin móvil)
+
+```bash
+# AVD ligero (API 30, x86_64) con el emulador y la imagen del SDK:
+#   sdkmanager "emulator" "system-images;android-30;default;x86_64"
+#   avdmanager create avd -n monitex -k "system-images;android-30;default;x86_64" -d pixel_2
+emulator -avd monitex -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
+adb wait-for-device
+ABI=x86_64 scripts/package-android.sh   # el emulador x86_64 no instala arm64
+adb install -r dist/monitex-android-x86_64.apk
+adb shell am start -n dev.monitex.app/dev.cpui.CpuiActivity
+adb exec-out screencap -p > captura.png
+```
+
+Ojo: CPUI (winit NativeActivity) **no recibe los taps inyectados** por `adb
+shell input` en el emulador (probado también con una app mínimo de CPUI), así
+que para validar pantallas se compila con la feature de desarrollo
+`android-demo` (login automático desde `MONITEX_DEMO_*` y pantalla
+`MONITEX_DEMO_SCREEN`):
+
+```bash
+MONITEX_ANDROID_DEMO=1 ABI=x86_64 \
+MONITEX_DEMO_SERVER=http://192.168.100.31:8787 \
+MONITEX_DEMO_EMAIL=admin@example.com MONITEX_DEMO_PASSWORD=clave-de-ejemplo \
+scripts/package-android.sh
+```
+
+Capturas validadas en emulador: `docs/assets/android-login.png` y
+`docs/assets/android-dashboard.png`. La app así **no** se distribuye (feature
+solo para validación).
+
 ## Pendiente
 
 - **AppImage**: necesita binario portable (build en distro vieja o con

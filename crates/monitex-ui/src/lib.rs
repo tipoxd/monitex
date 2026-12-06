@@ -380,6 +380,22 @@ impl MonitexApp {
             app.dash.loading = true;
             app.send(Command::Refresh { session });
         }
+        #[cfg(feature = "android-demo")]
+        if let (Some(server), Some(email), Some(password)) = (
+            option_env!("MONITEX_DEMO_SERVER"),
+            option_env!("MONITEX_DEMO_EMAIL"),
+            option_env!("MONITEX_DEMO_PASSWORD"),
+        ) {
+            app.login.server = server.to_owned();
+            app.login.email = email.to_owned();
+            app.login.password = password.to_owned();
+            app.login.loading = true;
+            app.send(Command::Login {
+                server: server.to_owned(),
+                email: email.to_owned(),
+                password: password.to_owned(),
+            });
+        }
         app
     }
 
@@ -524,7 +540,10 @@ impl MonitexApp {
     /// cargar (`MONITEX_DEV_SCREEN=detail|channels|new-monitor|new-channel`).
     #[cfg(debug_assertions)]
     fn maybe_dev_screen(&mut self) {
-        let Ok(target) = std::env::var("MONITEX_DEV_SCREEN") else {
+        let target = std::env::var("MONITEX_DEV_SCREEN").ok();
+        #[cfg(feature = "android-demo")]
+        let target = target.or_else(|| option_env!("MONITEX_DEMO_SCREEN").map(ToOwned::to_owned));
+        let Some(target) = target else {
             return;
         };
         if self.screen != Screen::Dashboard {
