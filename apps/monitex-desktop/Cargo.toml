@@ -40,3 +40,6 @@ icons = [
     "../../assets/branding/icon.ico",
 ]
 before-packaging-command = "cargo build --release -p monitex-desktop"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

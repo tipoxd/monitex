@@ -3,7 +3,9 @@
 Objetivo: panel nativo en CPUI que hable con la API `/api/v1`. Es la misma UI
 que se usará en móvil (F6/F7): vive en `monitex-ui`, no en la app de escritorio.
 
-![Dashboard](../assets/f4-dashboard.png)
+| Escritorio | Móvil |
+|---|---|
+| ![Dashboard](../assets/f4-dashboard.png) | ![Dashboard móvil](../assets/mobile-dashboard.png) |
 
 ## Arranque
 
@@ -46,7 +48,7 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
   Detalle. La lista ocupa todo el alto disponible y hace scroll; buscador
   por nombre/URL, filtro por proyecto y “solo con fallos”. Al filtrar se
   expanden automáticamente las secciones con coincidencias.
-- **Detalle de monitor**: uptime 24 h/7 d/30 d, latencia media/p95/mín/máx,
+- **Detalle de monitor**: uptime 24 h/7 d/30 d, latencia media/mín/máx,
   chequeos 24 h, incidentes 30 d, gráfica de latencia con resumen textual y
   tabla de chequeos con etiquetas. En móvil las tarjetas pasan a 2 columnas.
 - **Accesibilidad**: los estados se comunican con texto (no solo color), la

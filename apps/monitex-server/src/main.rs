@@ -1238,8 +1238,8 @@ async fn db_report(store: &SqliteStore, days: u32, json: bool) -> Result<()> {
         account.id, account.name
     );
     println!(
-        "{:<10} {:<20} {:<20} {:>8} {:>6} {:>6} {:>8} {:>8}",
-        "FECHA UTC", "PROYECTO", "MONITOR", "UPTIME", "UP", "DOWN", "P50", "P95"
+        "{:<10} {:<20} {:<20} {:>8} {:>6} {:>6} {:>8}",
+        "FECHA UTC", "PROYECTO", "MONITOR", "UPTIME", "UP", "DOWN", "P50"
     );
     for row in &report.rows {
         let formatted = format_timestamp(row.day_start);
@@ -1252,20 +1252,9 @@ async fn db_report(store: &SqliteStore, days: u32, json: bool) -> Result<()> {
             .latency_p50_ms
             .map(|value| format!("{value} ms"))
             .unwrap_or_else(|| "-".to_owned());
-        let p95 = row
-            .latency_p95_ms
-            .map(|value| format!("{value} ms"))
-            .unwrap_or_else(|| "-".to_owned());
         println!(
-            "{:<10} {:<20} {:<20} {:>8} {:>6} {:>6} {:>8} {:>8}",
-            date,
-            row.project_name,
-            row.monitor_name,
-            uptime,
-            row.checks_up,
-            row.checks_down,
-            p50,
-            p95
+            "{:<10} {:<20} {:<20} {:>8} {:>6} {:>6} {:>8}",
+            date, row.project_name, row.monitor_name, uptime, row.checks_up, row.checks_down, p50
         );
     }
     Ok(())

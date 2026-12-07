@@ -129,6 +129,8 @@ pub struct MonitorCard {
     pub response: Response,
     /// Asa de arrastre (solo desde aquí se inicia el movimiento).
     pub handle: Response,
+    /// Botón de acciones (menú desplegable).
+    pub menu: Response,
 }
 
 impl std::fmt::Debug for MonitorCard {
@@ -161,6 +163,7 @@ pub fn monitor_card(
     let type_icon = monitor_kind_icon(monitor);
     let background = if selected { theme.muted } else { theme.surface };
     let mut handle: Option<Response> = None;
+    let mut menu: Option<Response> = None;
     let (open, response) = ui
         .row()
         .w_fill()
@@ -210,6 +213,16 @@ pub fn monitor_card(
                         {
                             open = true;
                         }
+                        menu = Some(
+                            ui.button("Más")
+                                .small()
+                                .ghost()
+                                .icon_only()
+                                .tooltip("Acciones del monitor")
+                                .w(28.0)
+                                .icon(IconName::More)
+                                .response(),
+                        );
                     });
                     ui.text(format_args!(
                         "{} · {} · cada {}s",
@@ -248,7 +261,7 @@ pub fn monitor_card(
                     });
                 }
                 ui.row()
-                    .w(164.0)
+                    .w(200.0)
                     .gap(6)
                     .items_center()
                     .justify_end()
@@ -266,6 +279,16 @@ pub fn monitor_card(
                         {
                             open = true;
                         }
+                        menu = Some(
+                            ui.button("Más")
+                                .small()
+                                .ghost()
+                                .icon_only()
+                                .tooltip("Acciones del monitor")
+                                .w(28.0)
+                                .icon(IconName::More)
+                                .response(),
+                        );
                     });
             }
             open
@@ -274,6 +297,7 @@ pub fn monitor_card(
         open,
         response,
         handle: handle.unwrap_or(response),
+        menu: menu.unwrap_or(response),
     }
 }
 
@@ -288,6 +312,7 @@ pub fn monitor_grid_card(
     let theme = ui.theme();
     let type_icon = monitor_kind_icon(monitor);
     let mut handle: Option<Response> = None;
+    let mut menu: Option<Response> = None;
     let (open, response) = ui
         .column()
         .w(width)
@@ -320,6 +345,16 @@ pub fn monitor_grid_card(
                 }
                 ui.spacer();
                 badge_monitor(ui, monitor);
+                menu = Some(
+                    ui.button("Más")
+                        .small()
+                        .ghost()
+                        .icon_only()
+                        .tooltip("Acciones del monitor")
+                        .w(28.0)
+                        .icon(IconName::More)
+                        .response(),
+                );
             });
             ui.text(&monitor.name).truncate();
             ui.text(project_name).text_sm().muted().truncate();
@@ -340,6 +375,7 @@ pub fn monitor_grid_card(
         open,
         response,
         handle: handle.unwrap_or(response),
+        menu: menu.unwrap_or(response),
     }
 }
 
@@ -424,6 +460,37 @@ pub fn check_row(ui: &mut Ui<'_>, check: &HeartbeatDto) {
             } else {
                 theme.danger
             });
+        });
+}
+
+/// Barras de estado (verde/rojo) de los últimos chequeos, con texto alternativo
+/// en la pantalla de detalle. Las barras no son el único indicador de estado.
+pub fn status_bars(ui: &mut Ui<'_>, checks: &[HeartbeatDto]) {
+    let theme = ui.theme();
+    let ok_color = theme.success;
+    let down_color = theme.danger;
+    let empty = theme.muted_foreground;
+    let bars: Vec<bool> = checks.iter().take(60).rev().map(|check| check.ok).collect();
+    ui.canvas(Sizing::FILL, Sizing::Fixed(26.0))
+        .rounded(6)
+        .paint(move |painter| {
+            let (width, height) = painter.size();
+            let baseline = height - 2.0;
+            painter.rounded(Rect::new(0.0, baseline, width, 2.0), 1.0, empty);
+            if bars.is_empty() {
+                return;
+            }
+            let slot = (width / bars.len() as f32).max(3.0);
+            let bar_width = (slot * 0.68).max(2.0);
+            for (index, ok) in bars.iter().enumerate() {
+                let x = index as f32 * slot + (slot - bar_width) / 2.0;
+                let color = if *ok { ok_color } else { down_color };
+                painter.rounded(
+                    Rect::new(x, baseline - (height - 5.0), bar_width, height - 5.0),
+                    1.5,
+                    color,
+                );
+            }
         });
 }
 

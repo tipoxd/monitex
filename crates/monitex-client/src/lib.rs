@@ -453,6 +453,15 @@ impl Client {
     ///
     /// # Errores
     /// Devuelve [`ClientError`] si el monitor no existe en la cuenta.
+    /// `POST /monitors/{id}/duplicate`.
+    ///
+    /// # Errores
+    /// Devuelve [`ClientError`] si no hay conexión, cuota o no autorizado.
+    pub async fn duplicate_monitor(&self, id: i64) -> Result<MonitorDto, ClientError> {
+        self.call(Method::POST, &format!("/monitors/{id}/duplicate"), None)
+            .await
+    }
+
     /// `GET /monitors/{id}/stats`.
     ///
     /// # Errores

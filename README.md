@@ -12,7 +12,9 @@ cae.
 > se cambian en `branding.toml` + `assets/branding/` (ver
 > [docs/guides/renombrar.md](docs/guides/renombrar.md)).
 
-![Dashboard de Monitex](docs/assets/f4-dashboard.png)
+| Escritorio | Móvil |
+|---|---|
+| ![Dashboard de Monitex](docs/assets/f4-dashboard.png) | ![Dashboard de Monitex en móvil](docs/assets/mobile-dashboard.png) |
 
 ## Qué hace (y qué hará)
 

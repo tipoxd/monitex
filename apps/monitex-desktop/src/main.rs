@@ -11,6 +11,12 @@ use monitex_ui::MonitexApp;
 
 fn main() -> Result<(), cpui::Error> {
     let mut options = Options::new(BRANDING.product_name).size(1100, 760);
+    // Icono de ventana/taskbar (Windows/Linux); en macOS lo pone el bundle.
+    if let Ok(icon) =
+        cpui::Bitmap::from_png(include_bytes!("../../../assets/branding/icons/256x256.png"))
+    {
+        options = options.icon(icon);
+    }
     // Útil para capturas y pruebas: MONITEX_WINDOW_POS="x,y".
     if let Ok(value) = std::env::var("MONITEX_WINDOW_POS")
         && let Some((x, y)) = value.split_once(',')

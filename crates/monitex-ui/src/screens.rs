@@ -2,17 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cpui::{FileDialog, IconName, Ui};
+use cpui::{CursorIcon, FileDialog, IconName, Place, Ui};
 use monitex_core::BRANDING;
-use monitex_core::api_types::{DailyReportRowDto, MonitorDto, PlanInfoDto};
+use monitex_core::api_types::{DailyReportRowDto, HeartbeatDto, MonitorDto, PlanInfoDto};
 
-use crate::format::{clock, date, latency};
+use crate::format::{age, date, latency};
 use crate::widgets::{
     ChannelRowAction, channel_row, check_row, incident_row, monitor_card, monitor_grid_card,
     qr_code, skeleton, skeleton_channels, skeleton_dashboard, skeleton_detail, sparkline,
+    status_bars,
 };
 use crate::{
-    Action, DashboardView, DragState, MonitexApp, PendingMove, PendingProjectDelete, ServerMode,
+    Action, DashboardView, DragState, MonitexApp, MonitorSort, PendingMove, PendingProjectDelete,
+    ServerMode,
 };
 
 impl MonitexApp {
@@ -122,6 +124,7 @@ impl MonitexApp {
         let mut project_filter = self.dash.project_filter;
         let mut only_failures = self.dash.only_failures;
         let mut view = self.dash.view;
+        let mut sort = self.dash.sort;
         let project_options: Vec<(Option<i64>, String)> =
             std::iter::once((None, "Todos los proyectos".to_owned()))
                 .chain(
@@ -218,8 +221,11 @@ impl MonitexApp {
                         }
                         ui.menu_separator();
                         project_transfer_menu(ui);
-                        if ui.menu_item("Cuenta").clicked() {
+                        if ui.menu_item("Cuenta").icon(IconName::Settings).clicked() {
                             action = Some(Action::OpenAccount);
+                        }
+                        if ui.menu_item("Acerca de").icon(IconName::Info).clicked() {
+                            action = Some(Action::OpenAbout);
                         }
                         ui.menu_separator();
                         if ui.menu_item("Salir").danger().clicked() {
@@ -267,8 +273,11 @@ impl MonitexApp {
                         }
                         ui.menu_separator();
                         project_transfer_menu(ui);
-                        if ui.menu_item("Cuenta").clicked() {
+                        if ui.menu_item("Cuenta").icon(IconName::Settings).clicked() {
                             action = Some(Action::OpenAccount);
+                        }
+                        if ui.menu_item("Acerca de").icon(IconName::Info).clicked() {
+                            action = Some(Action::OpenAbout);
                         }
                         ui.menu_separator();
                         if ui.menu_item("Salir").danger().clicked() {
@@ -287,18 +296,6 @@ impl MonitexApp {
                         .description("Pulsa Actualizar o espera a que cargue el panel.");
                 }
                 Some(summary) => {
-                    if let Some(dragging) = &dragging {
-                        let name = summary
-                            .monitors
-                            .iter()
-                            .find(|monitor| monitor.id == dragging.monitor_id)
-                            .map(|monitor| monitor.name.clone())
-                            .unwrap_or_default();
-                        ui.alert(format!(
-                            "Arrastrando «{name}»: suelta sobre otro proyecto para moverlo"
-                        ))
-                        .warning();
-                    }
                     if let Some(pending) = &pending_move {
                         ui.alert(format!(
                             "El proyecto «{}» quedará vacío y se eliminará al mover el monitor a «{}».",
@@ -319,20 +316,37 @@ impl MonitexApp {
                             }
                         });
                     }
+                    // Cabecera de página: título y contexto a la izquierda,
+                    // orden y vista a la derecha. En móvil los controles se
+                    // compactan, pero el título mantiene la jerarquía.
                     ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.icon(IconName::Search);
-                        ui.text_input(&mut search)
-                            .placeholder("Buscar por nombre o URL…")
-                            .w_fill();
-                    });
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.select(&mut project_filter, &project_options).w_fill();
-                        ui.checkbox(&mut only_failures, "Solo con fallos");
-                    });
-                    ui.row().w_fill().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::List);
-                        ui.text("Monitores por proyecto").text_sm().muted();
+                        ui.heading("Monitores");
+                        if narrow {
+                            ui.badge(format!("{}", summary.monitors.len()));
+                        } else {
+                            ui.text(format_args!(
+                                "{} · {} proyecto{}",
+                                plural(summary.monitors.len(), "monitor", "monitores"),
+                                summary.projects.len(),
+                                if summary.projects.len() == 1 { "" } else { "s" }
+                            ))
+                            .text_sm()
+                            .muted();
+                        }
                         ui.spacer();
+                        if !narrow {
+                            ui.text("Orden").text_sm().muted();
+                        }
+                        ui.select(
+                            &mut sort,
+                            &[
+                                (MonitorSort::Backend, "Predeterminado"),
+                                (MonitorSort::Name, "Nombre"),
+                                (MonitorSort::Status, "Estado"),
+                                (MonitorSort::Latency, "Latencia"),
+                            ],
+                        )
+                        .w(if narrow { 178.0 } else { 160.0 });
                         if ui
                             .button("Vista")
                             .small()
@@ -343,6 +357,29 @@ impl MonitexApp {
                             .clicked()
                         {
                             view = view.toggle();
+                        }
+                    });
+                    // Barra de búsqueda y filtros: anchos limitados en
+                    // escritorio para no estirar los controles a todo el ancho.
+                    ui.card().children(|ui| {
+                        if narrow {
+                            ui.text_input(&mut search)
+                                .placeholder("Buscar por nombre o URL…")
+                                .icon(IconName::Search)
+                                .w_fill();
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.select(&mut project_filter, &project_options).w_fill();
+                                ui.checkbox(&mut only_failures, "Solo con fallos");
+                            });
+                        } else {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text_input(&mut search)
+                                    .placeholder("Buscar monitores por nombre o URL…")
+                                    .icon(IconName::Search)
+                                    .w(400.0);
+                                ui.select(&mut project_filter, &project_options).w(240.0);
+                                ui.checkbox(&mut only_failures, "Solo con fallos");
+                            });
                         }
                     });
                     ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
@@ -371,13 +408,14 @@ impl MonitexApp {
                         }
                         let filtering = !query.is_empty() || only_failures;
                         for project in &summary.projects {
-                            let monitors: Vec<_> = summary
+                            let mut monitors: Vec<_> = summary
                                 .monitors
                                 .iter()
                                 .filter(|monitor| {
                                     monitor.project_id == project.id && matches(monitor)
                                 })
                                 .collect();
+                            sort_monitors(&mut monitors, sort);
                             let selected = project_filter == Some(project.id);
                             if !selected && filtering && monitors.is_empty() {
                                 continue;
@@ -406,7 +444,12 @@ impl MonitexApp {
                                 .iter()
                                 .filter(|monitor| monitor.project_id == project.id)
                                 .collect();
-                            let (_, response) = ui
+                            let (_, project_box) = ui
+                                .column()
+                                .w_fill()
+                                .gap(8)
+                                .children_with_response(|ui| {
+                                    let (_, response) = ui
                                 .row()
                                 .w_fill()
                                 .p(8)
@@ -446,10 +489,9 @@ impl MonitexApp {
                                         ));
                                     }
                                 });
-                            project_rects.push((response.rect(), project.id));
-                            if response.clicked() && dragging.is_none() {
-                                toggle_project = Some(project.id);
-                            }
+                                    if response.clicked() && dragging.is_none() {
+                                        toggle_project = Some(project.id);
+                                    }
                             if !is_collapsed {
                                 ui.column().w_fill().pl(16).gap(8).children(|ui| {
                                     if monitors.is_empty() {
@@ -477,6 +519,11 @@ impl MonitexApp {
                                                             .get(&monitor.id)
                                                             .and_then(|icon| icon.as_ref()),
                                                     );
+                                                    if let Some(menu_action) =
+                                                        monitor_actions_menu(ui, &card.menu, monitor)
+                                                    {
+                                                        action = Some(menu_action);
+                                                    }
                                                     if card.open {
                                                         action = Some(Action::OpenMonitor(monitor.id));
                                                     }
@@ -499,6 +546,11 @@ impl MonitexApp {
                                                     .get(&monitor.id)
                                                     .and_then(|icon| icon.as_ref()),
                                             );
+                                            if let Some(menu_action) =
+                                                monitor_actions_menu(ui, &card.menu, monitor)
+                                            {
+                                                action = Some(menu_action);
+                                            }
                                             if card.open {
                                                 action = Some(Action::OpenMonitor(monitor.id));
                                             }
@@ -509,8 +561,10 @@ impl MonitexApp {
                                     }
                                 });
                             }
+                            });
+                            project_rects.push((project_box.rect(), project.id));
                         }
-                        let orphans: Vec<_> = summary
+                        let mut orphans: Vec<_> = summary
                             .monitors
                             .iter()
                             .filter(|monitor| {
@@ -521,6 +575,7 @@ impl MonitexApp {
                                     && matches(monitor)
                             })
                             .collect();
+                        sort_monitors(&mut orphans, sort);
                         if !orphans.is_empty() {
                             ui.row().items_center().gap(6).children(|ui| {
                                 ui.icon(IconName::List);
@@ -547,6 +602,11 @@ impl MonitexApp {
                                                         .get(&monitor.id)
                                                         .and_then(|icon| icon.as_ref()),
                                                 );
+                                                if let Some(menu_action) =
+                                                    monitor_actions_menu(ui, &card.menu, monitor)
+                                                {
+                                                    action = Some(menu_action);
+                                                }
                                                 if card.open {
                                                     action = Some(Action::OpenMonitor(monitor.id));
                                                 }
@@ -567,6 +627,11 @@ impl MonitexApp {
                                             narrow,
                                             icons.get(&monitor.id).and_then(|icon| icon.as_ref()),
                                         );
+                                        if let Some(menu_action) =
+                                            monitor_actions_menu(ui, &card.menu, monitor)
+                                        {
+                                            action = Some(menu_action);
+                                        }
                                         if card.open {
                                             action = Some(Action::OpenMonitor(monitor.id));
                                         }
@@ -590,6 +655,7 @@ impl MonitexApp {
         self.dash.project_filter = project_filter;
         self.dash.only_failures = only_failures;
         self.dash.view = view;
+        self.dash.sort = sort;
         if let Some((project_id, name, monitors)) = delete_request {
             self.pending_project_delete = Some(PendingProjectDelete {
                 project_id,
@@ -630,6 +696,25 @@ impl MonitexApp {
                 self.handle_action(Action::ConfirmDeleteProject);
             } else if !ui.is_dialog_open("delete-project") {
                 self.pending_project_delete = None;
+            }
+        }
+
+        if self.pending_monitor_delete.is_some() {
+            ui.open_dialog("delete-monitor");
+        }
+        if let Some((monitor_id, name)) = self.pending_monitor_delete.clone() {
+            let confirmed = ui
+                .alert_dialog("delete-monitor", format_args!("¿Eliminar «{name}»?"))
+                .description(
+                    "Se borrará el monitor y todo su historial. Esta acción no se puede deshacer.",
+                )
+                .confirm("Eliminar")
+                .danger()
+                .confirmed();
+            if confirmed {
+                self.handle_action(Action::ConfirmDeleteMonitor { id: monitor_id });
+            } else if !ui.is_dialog_open("delete-monitor") {
+                self.pending_monitor_delete = None;
             }
         }
 
@@ -719,6 +804,41 @@ impl MonitexApp {
         if let Some((message, ok)) = pending_alert {
             self.banner = Some((message, ok));
         }
+
+        // Fantasma que sigue al puntero mientras se arrastra un monitor.
+        if let Some(drag) = &dragging
+            && let Some(point) = ui.input().pointer
+            && let Some(summary) = &summary
+            && let Some(monitor) = summary
+                .monitors
+                .iter()
+                .find(|monitor| monitor.id == drag.monitor_id)
+        {
+            let theme = ui.theme();
+            ui.overlay(Place::At(
+                (point.0 - 120.0).max(6.0),
+                (point.1 - 28.0).max(6.0),
+            ))
+            .w(240.0)
+            .p(10)
+            .gap(6)
+            .rounded(10)
+            .bg(theme.surface)
+            .shadow(14.0, 4.0, cpui::Color::hex(0x000000))
+            .opacity(0.96)
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.icon(IconName::GripVertical);
+                    ui.text(&monitor.name).truncate();
+                    ui.spacer();
+                    ui.badge("mover").primary();
+                });
+                ui.text("Suelta en otro proyecto para moverlo")
+                    .text_sm()
+                    .muted();
+            });
+        }
+
         if let Some(action) = action {
             self.handle_action(action);
         }
@@ -731,16 +851,18 @@ impl MonitexApp {
         let stats = self.detail.stats.clone();
         let loading = self.detail.loading;
         let banner = self.banner.clone();
+        let icons = self.icons.clone();
         let mut action = None;
         let narrow = ui.available_width() < 620.0;
-        let icons = self.icons.clone();
 
         ui.column()
             .w_fill()
             .h_fill()
             .p(if narrow { 14 } else { 24 })
-            .gap(10)
+            .gap(12)
             .children(|ui| {
+                // Barra superior: volver + acciones a la derecha (como en
+                // herramientas de monitorización tipo UptimeRobot).
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     if narrow {
                         if ui
@@ -771,6 +893,8 @@ impl MonitexApp {
                             .icon_only()
                             .tooltip("Actualizar")
                             .icon(IconName::Refresh)
+                            .loading(loading)
+                            .disabled(loading)
                             .clicked()
                         {
                             action = Some(Action::RefreshDetail);
@@ -785,11 +909,34 @@ impl MonitexApp {
                         {
                             action = Some(Action::EditMonitor);
                         }
+                        if let Some(monitor) = &monitor {
+                            let label = if monitor.enabled { "Pausar" } else { "Activar" };
+                            let icon = if monitor.enabled {
+                                IconName::Pause
+                            } else {
+                                IconName::Play
+                            };
+                            if ui
+                                .button(label)
+                                .small()
+                                .icon_only()
+                                .tooltip(label)
+                                .icon(icon)
+                                .clicked()
+                            {
+                                action = Some(Action::ToggleMonitor {
+                                    id: monitor.id,
+                                    enabled: !monitor.enabled,
+                                });
+                            }
+                        }
                     } else {
                         if ui
                             .button("Actualizar")
                             .small()
                             .icon(IconName::Refresh)
+                            .loading(loading)
+                            .disabled(loading)
                             .clicked()
                         {
                             action = Some(Action::RefreshDetail);
@@ -797,180 +944,257 @@ impl MonitexApp {
                         if ui.button("Editar").small().icon(IconName::Edit).clicked() {
                             action = Some(Action::EditMonitor);
                         }
+                        if let Some(monitor) = &monitor {
+                            let label = if monitor.enabled { "Pausar" } else { "Activar" };
+                            let icon = if monitor.enabled {
+                                IconName::Pause
+                            } else {
+                                IconName::Play
+                            };
+                            if ui.button(label).small().icon(icon).clicked() {
+                                action = Some(Action::ToggleMonitor {
+                                    id: monitor.id,
+                                    enabled: !monitor.enabled,
+                                });
+                            }
+                        }
                     }
                 });
                 show_banner(ui, &banner);
 
-                match &monitor {
-                    None if loading => skeleton_detail(ui),
-                    None => {
-                        ui.empty("Monitor no encontrado");
-                    }
-                    Some(monitor) => {
-                        ui.row().items_center().gap(10).children(|ui| {
-                            if let Some(icon) =
-                                icons.get(&monitor.id).and_then(|icon| icon.as_ref())
-                            {
-                                ui.image(icon).size(22, 22);
-                            } else {
-                                ui.icon(IconName::Monitor);
-                            }
-                            ui.heading(&monitor.name);
-                            let failures = checks.iter().take_while(|check| !check.ok).count();
-                            if !monitor.enabled {
-                                ui.badge("pausado").warning();
-                            } else if monitor.last_check.is_none() {
-                                ui.badge("sin datos");
-                            } else if failures == 0 {
-                                ui.badge("OK").success();
-                            } else if failures < usize::from(monitor.retries_down) {
-                                ui.badge(format!("fallo {failures}/{}", monitor.retries_down))
-                                    .warning();
-                            } else {
-                                ui.badge("CAÍDO").danger();
+                if let Some(monitor) = &monitor {
+                    // Identidad del monitor.
+                    ui.row().w_fill().items_center().gap(10).children(|ui| {
+                        if let Some(icon) = icons.get(&monitor.id).and_then(|icon| icon.as_ref()) {
+                            ui.image(icon).size(28, 28);
+                        } else {
+                            ui.icon(IconName::Monitor);
+                        }
+                        ui.column().w(cpui::Sizing::FILL).gap(2).children(|ui| {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.heading(&monitor.name);
+                                monitor_status_badge(ui, monitor, &checks);
+                                ui.spacer();
+                            });
+                            ui.text(format_args!(
+                                "{} · cada {}s · timeout {} ms",
+                                monitor.target, monitor.interval_s, monitor.timeout_ms
+                            ))
+                            .text_sm()
+                            .muted()
+                            .truncate();
+                            if let Some(last) = &monitor.last_check {
+                                ui.text(format_args!(
+                                    "Último chequeo {} · {} · HTTP {}",
+                                    age(last.checked_at),
+                                    latency(last.latency_ms),
+                                    last.status_code
+                                        .map(|code| code.to_string())
+                                        .unwrap_or_else(|| "—".into())
+                                ))
+                                .text_sm()
+                                .muted();
                             }
                         });
-                        ui.text(format_args!(
-                            "{} · cada {}s · timeout {} ms · {} fallos / {} éxitos",
-                            monitor.target,
-                            monitor.interval_s,
-                            monitor.timeout_ms,
-                            monitor.retries_down,
-                            monitor.retries_up
-                        ))
-                        .text_sm()
-                        .muted();
-                        if let Some(last) = &monitor.last_check {
-                            ui.text(format_args!(
-                                "último chequeo {} · {} · HTTP {}",
-                                clock(last.checked_at),
+                    });
+
+                    ui.scroll().w_fill().h_fill().gap(12).children(|ui| {
+                        let status = monitor_status_label(monitor, &checks);
+                        let last_value = monitor
+                            .last_check
+                            .as_ref()
+                            .map_or_else(|| "—".to_owned(), |last| age(last.checked_at));
+                        let last_hint = monitor.last_check.as_ref().map(|last| {
+                            format!(
+                                "{} · HTTP {}",
                                 latency(last.latency_ms),
                                 last.status_code
                                     .map(|code| code.to_string())
                                     .unwrap_or_else(|| "—".into())
+                            )
+                        });
+                        let uptime_24h = stats.as_ref().and_then(|stats| stats.uptime_24h);
+                        let checks_24h = stats.as_ref().map_or(0, |stats| stats.checks_24h);
+                        let open_incidents = incidents
+                            .iter()
+                            .filter(|incident| incident.resolved_at.is_none())
+                            .count();
+                        let top = [
+                            (
+                                "Estado actual",
+                                status.clone(),
+                                Some(if monitor.enabled {
+                                    "Monitor activo".to_owned()
+                                } else {
+                                    "Monitor pausado".to_owned()
+                                }),
+                            ),
+                            ("Último chequeo", last_value, last_hint),
+                            (
+                                "Uptime 24 h",
+                                uptime_percent_text(uptime_24h),
+                                Some(format!("{checks_24h} chequeos")),
+                            ),
+                            (
+                                "Incidentes 30 d",
+                                stats.as_ref().map_or_else(
+                                    || "—".to_owned(),
+                                    |stats| stats.incidents_30d.to_string(),
+                                ),
+                                Some(format!("{open_incidents} abiertos")),
+                            ),
+                        ];
+                        metric_cards(ui, &top, narrow, 4);
+
+                        let kpis = [
+                            (
+                                "Uptime 7 días",
+                                uptime_percent_text(
+                                    stats.as_ref().and_then(|stats| stats.uptime_7d),
+                                ),
+                                None,
+                            ),
+                            (
+                                "Uptime 30 días",
+                                uptime_percent_text(
+                                    stats.as_ref().and_then(|stats| stats.uptime_30d),
+                                ),
+                                None,
+                            ),
+                            (
+                                "Latencia media",
+                                stats
+                                    .as_ref()
+                                    .and_then(|stats| stats.avg_latency_ms)
+                                    .map_or_else(
+                                        || "—".to_owned(),
+                                        |value| format!("{value:.0} ms"),
+                                    ),
+                                None,
+                            ),
+                        ];
+                        metric_cards(ui, &kpis, narrow, 3);
+
+                        // Actividad reciente, en formato de barras de estado.
+                        ui.card().w_fill().p(14).gap(8).children(|ui| {
+                            section_heading(ui, IconName::Diagram, "Actividad reciente");
+                            status_bars(ui, &checks);
+                            let ok = checks.iter().filter(|check| check.ok).count();
+                            let failed = checks.len().saturating_sub(ok);
+                            ui.text(format_args!(
+                                "{ok} OK · {failed} fallos · últimos {} chequeos",
+                                checks.len()
                             ))
                             .text_sm()
                             .muted();
-                        }
+                        });
 
-                        let label = if monitor.enabled { "Pausar" } else { "Activar" };
-                        let icon = if monitor.enabled {
-                            IconName::Pause
-                        } else {
-                            IconName::Play
-                        };
-                        if ui.button(label).small().icon(icon).clicked() {
-                            action = Some(Action::ToggleMonitor {
-                                id: monitor.id,
-                                enabled: !monitor.enabled,
+                        ui.row().w_fill().items_start().gap(16).children(|ui| {
+                            ui.column().w(cpui::Sizing::FILL).gap(12).children(|ui| {
+                                // Tiempo de respuesta.
+                                ui.card().w_fill().p(14).gap(8).children(|ui| {
+                                    section_heading(ui, IconName::Diagram, "Tiempo de respuesta");
+                                    ui.text(format_args!(
+                                        "{} chequeos recientes · escala de latencia",
+                                        checks.len()
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                    sparkline(ui, &checks);
+                                    ui.row().w_fill().gap(16).children(|ui| {
+                                        inline_metric(
+                                            ui,
+                                            "Media",
+                                            stats
+                                                .as_ref()
+                                                .and_then(|stats| stats.avg_latency_ms)
+                                                .map_or_else(
+                                                    || "—".to_owned(),
+                                                    |value| format!("{value:.0} ms"),
+                                                ),
+                                        );
+                                        inline_metric(
+                                            ui,
+                                            "Mínima",
+                                            stats
+                                                .as_ref()
+                                                .and_then(|stats| stats.min_latency_ms)
+                                                .map_or_else(
+                                                    || "—".to_owned(),
+                                                    |value| format!("{value} ms"),
+                                                ),
+                                        );
+                                        inline_metric(
+                                            ui,
+                                            "Máxima",
+                                            stats
+                                                .as_ref()
+                                                .and_then(|stats| stats.max_latency_ms)
+                                                .map_or_else(
+                                                    || "—".to_owned(),
+                                                    |value| format!("{value} ms"),
+                                                ),
+                                        );
+                                    });
+                                });
+
+                                // Incidentes.
+                                ui.card().w_fill().p(14).gap(8).children(|ui| {
+                                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                        section_heading(ui, IconName::Alert, "Incidentes");
+                                        ui.spacer();
+                                        if let Some(stats) = &stats {
+                                            ui.badge(format!("{} en 30 d", stats.incidents_30d));
+                                        }
+                                    });
+                                    if incidents.is_empty() {
+                                        ui.text("Sin incidentes registrados").text_sm().muted();
+                                    } else {
+                                        for incident in &incidents {
+                                            incident_row(ui, incident);
+                                        }
+                                    }
+                                });
+
+                                // Chequeos recientes.
+                                ui.card().w_fill().p(14).gap(4).children(|ui| {
+                                    section_heading(ui, IconName::List, "Chequeos recientes");
+                                    if loading {
+                                        ui.row().gap(8).items_center().children(|ui| {
+                                            ui.spinner();
+                                            ui.text("cargando…").text_sm().muted();
+                                        });
+                                    }
+                                    ui.row().w_fill().py(2).gap(8).children(|ui| {
+                                        ui.text("Estado").text_sm().muted();
+                                        ui.text("Hora").text_sm().muted();
+                                        ui.text("Latencia").text_sm().muted();
+                                        ui.text("Detalle").text_sm().muted();
+                                    });
+                                    if checks.is_empty() && !loading {
+                                        ui.text("Sin chequeos todavía").text_sm().muted();
+                                    }
+                                    for check in checks.iter().take(30) {
+                                        check_row(ui, check);
+                                    }
+                                });
                             });
-                        }
 
-                        // Resumen de disponibilidad y latencia.
-                        if let Some(stats) = &stats {
-                            let uptime = |value: Option<f64>| {
-                                value.map_or_else(|| "—".to_owned(), |p| format!("{p:.2} %"))
-                            };
-                            let ms = |value: Option<f64>| {
-                                value.map_or_else(|| "—".to_owned(), |v| format!("{v:.0} ms"))
-                            };
-                            let cards = [
-                                ("Uptime 24 h", uptime(stats.uptime_24h)),
-                                ("Uptime 7 días", uptime(stats.uptime_7d)),
-                                ("Uptime 30 días", uptime(stats.uptime_30d)),
-                                ("Incidentes 30 d", stats.incidents_30d.to_string()),
-                            ];
-                            stat_cards(ui, &cards, narrow, 4);
-                            let detail_cards = [
-                                ("Latencia media", ms(stats.avg_latency_ms)),
-                                (
-                                    "p95",
-                                    stats
-                                        .p95_latency_ms
-                                        .map_or_else(|| "—".to_owned(), |v| format!("{v} ms")),
-                                ),
-                                (
-                                    "Mínima",
-                                    stats
-                                        .min_latency_ms
-                                        .map_or_else(|| "—".to_owned(), |v| format!("{v} ms")),
-                                ),
-                                (
-                                    "Máxima",
-                                    stats
-                                        .max_latency_ms
-                                        .map_or_else(|| "—".to_owned(), |v| format!("{v} ms")),
-                                ),
-                                ("Chequeos 24 h", stats.checks_24h.to_string()),
-                            ];
-                            stat_cards(ui, &detail_cards, narrow, 5);
-                        } else if loading {
-                            ui.row().gap(8).items_center().children(|ui| {
-                                ui.spinner();
-                                ui.text("cargando estadísticas…").text_sm().muted();
-                            });
-                        }
-
-                        ui.separator();
-                        ui.text(format_args!(
-                            "Latencia · {} chequeos recientes",
-                            checks.len()
-                        ))
-                        .text_sm()
-                        .muted();
-                        let latency_summary = match &stats {
-                            Some(stats) if stats.avg_latency_ms.is_some() => format!(
-                                "media {:.0} ms · p95 {} ms · mín {} ms · máx {} ms",
-                                stats.avg_latency_ms.unwrap_or_default(),
-                                stats.p95_latency_ms.unwrap_or_default(),
-                                stats.min_latency_ms.unwrap_or_default(),
-                                stats.max_latency_ms.unwrap_or_default()
-                            ),
-                            _ => "sin datos de latencia en 24 h".to_owned(),
-                        };
-                        ui.text(latency_summary).text_sm().muted();
-                        sparkline(ui, &checks);
-
-                        ui.separator();
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("Incidentes").text_sm().muted();
-                            if let Some(stats) = &stats {
-                                ui.badge(format!("{} en 30 d", stats.incidents_30d));
+                            if !narrow {
+                                ui.column().w(320.0).gap(12).children(|ui| {
+                                    detail_config_card(ui, monitor);
+                                });
                             }
                         });
-                        if incidents.is_empty() {
-                            ui.text("Sin incidentes registrados").text_sm().muted();
-                        } else {
-                            ui.scroll().w_fill().max_h(170).gap(6).children(|ui| {
-                                for incident in &incidents {
-                                    incident_row(ui, incident);
-                                }
-                            });
-                        }
 
-                        ui.separator();
-                        ui.text("Chequeos recientes").text_sm().muted();
-                        if loading {
-                            ui.row().gap(8).children(|ui| {
-                                ui.spinner();
-                                ui.text("cargando…").text_sm().muted();
-                            });
+                        if narrow {
+                            detail_config_card(ui, monitor);
                         }
-                        ui.row().w_fill().py(2).gap(8).children(|ui| {
-                            ui.text("Estado").text_sm().muted();
-                            ui.text("Hora").text_sm().muted();
-                            ui.text("Latencia").text_sm().muted();
-                            ui.text("Detalle").text_sm().muted();
-                        });
-                        ui.scroll().w_fill().h_fill().gap(2).children(|ui| {
-                            if checks.is_empty() && !loading {
-                                ui.text("Sin chequeos todavía").text_sm().muted();
-                            }
-                            for check in &checks {
-                                check_row(ui, check);
-                            }
-                        });
-                    }
+                    });
+                } else if loading {
+                    skeleton_detail(ui);
+                } else {
+                    ui.empty("Monitor no encontrado");
                 }
             });
 
@@ -1944,6 +2168,415 @@ impl MonitexApp {
             self.handle_action(action);
         }
     }
+
+    /// Pantalla «Acerca de»: autor, versión, enlaces y créditos.
+    pub(crate) fn about_ui(&mut self, ui: &mut Ui<'_>) {
+        let narrow = ui.available_width() < 620.0;
+        let pad = if narrow { 14 } else { 24 };
+        let width = (ui.available_width() - pad as f32 * 2.0).clamp(280.0, 560.0);
+        let avatar = self.author_avatar.as_ref();
+        let mut action = None;
+
+        ui.column()
+            .w_fill()
+            .h_fill()
+            .p(pad)
+            .gap(10)
+            .children(|ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if ui
+                        .button("Panel")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .clicked()
+                    {
+                        action = Some(Action::BackToDashboard);
+                    }
+                    ui.icon(IconName::Info);
+                    ui.heading("Acerca de");
+                    ui.spacer();
+                    ui.badge(format!("v{}", BRANDING.version)).primary();
+                });
+                ui.scroll().w_fill().h_fill().children(|ui| {
+                    ui.row().w_fill().children(|ui| {
+                        ui.spacer();
+                        ui.column().w(width).gap(12).children(|ui| {
+                            ui.card().w(width).p(20).gap(12).children(|ui| {
+                                ui.row().w_fill().items_center().gap(16).children(|ui| {
+                                    if let Some(avatar) = avatar {
+                                        ui.image(avatar).size(104, 104);
+                                    } else {
+                                        ui.icon(IconName::Heart);
+                                    }
+                                    ui.column().w(cpui::Sizing::FILL).gap(4).children(|ui| {
+                                        ui.heading(BRANDING.product_name);
+                                        ui.text(BRANDING.tagline).text_sm().muted();
+                                        ui.text(BRANDING.description);
+                                    });
+                                });
+                                ui.separator();
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    #[cfg(not(target_os = "android"))]
+                                    if ui
+                                        .button("Mi web")
+                                        .small()
+                                        .primary()
+                                        .icon(IconName::Globe)
+                                        .clicked()
+                                    {
+                                        open_external(BRANDING.website);
+                                    }
+                                    if ui
+                                        .button("Copiar enlace")
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Copy)
+                                        .clicked()
+                                    {
+                                        ui.copy_text(BRANDING.website);
+                                    }
+                                    #[cfg(not(target_os = "android"))]
+                                    if ui
+                                        .button("GitHub")
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Code)
+                                        .clicked()
+                                    {
+                                        open_external(BRANDING.repository);
+                                    }
+                                    if !narrow {
+                                        ui.spacer();
+                                        ui.text(BRANDING.license).text_sm().muted();
+                                    }
+                                });
+                                if narrow {
+                                    ui.text(BRANDING.license).text_sm().muted();
+                                }
+                            });
+
+                            ui.card().w(width).p(20).gap(8).children(|ui| {
+                                ui.text("Créditos").text_sm().muted();
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    if let Some(avatar) = avatar {
+                                        ui.image(avatar).size(36, 36);
+                                    }
+                                    ui.column().gap(2).children(|ui| {
+                                        ui.text(format_args!(
+                                            "{} · {}",
+                                            BRANDING.author, "creador de Monitex"
+                                        ));
+                                        ui.text(BRANDING.author_email).text_sm().muted();
+                                    });
+                                });
+                                ui.separator();
+                                ui.text(
+                                    "Desarrollado con Rust, CPUI, SQLite, Tokio y Axum.",
+                                )
+                                .text_sm()
+                                .muted();
+                                ui.text(
+                                    "Inspirado en la simplicidad de UptimeRobot y otras herramientas de monitorización.",
+                                )
+                                .text_sm()
+                                .muted();
+                                ui.text(
+                                    "Gracias a la comunidad de software libre por las librerías que hacen posible este proyecto.",
+                                )
+                                .text_sm()
+                                .muted();
+                                ui.separator();
+                                ui.row().w_fill().gap(8).children(|ui| {
+                                    ui.text(format_args!("© {}", BRANDING.copyright))
+                                        .text_sm()
+                                        .muted();
+                                    ui.spacer();
+                                    if ui
+                                        .button("Copiar email")
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Copy)
+                                        .clicked()
+                                    {
+                                        ui.copy_text(BRANDING.author_email);
+                                    }
+                                });
+                            });
+
+                            ui.card().w(width).p(20).gap(6).children(|ui| {
+                                ui.text("Enlaces").text_sm().muted();
+                                ui.text("Web").text_sm().muted();
+                                about_link(ui, BRANDING.website, IconName::Globe);
+                                ui.text("GitHub").text_sm().muted();
+                                about_link(ui, BRANDING.repository, IconName::Code);
+                                ui.text(format_args!(
+                                    "{} v{} · {}",
+                                    BRANDING.product_name,
+                                    BRANDING.version,
+                                    BRANDING.identifier
+                                ))
+                                .text_sm()
+                                .muted();
+                            });
+                        });
+                        ui.spacer();
+                    });
+                });
+            });
+
+        if let Some(action) = action {
+            self.handle_action(action);
+        }
+    }
+}
+
+/// Abre una URL en el navegador del sistema cuando la plataforma lo permite.
+fn open_external(url: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(url)
+            .spawn();
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = url;
+    }
+}
+
+/// Enlace externo con cursor de mano al pasar el ratón.
+fn about_link(ui: &mut Ui<'_>, url: &str, icon: IconName) {
+    let response = ui.button(url).small().link().icon(icon).response();
+    if response.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    if response.clicked() {
+        #[cfg(not(target_os = "android"))]
+        open_external(url);
+        #[cfg(target_os = "android")]
+        ui.copy_text(url);
+    }
+}
+
+/// `singular`/`plural` según la cantidad (sin depender de i18n).
+fn plural(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
+/// Ordena una lista de monitores según la preferencia del dashboard.
+fn sort_monitors(monitors: &mut [&MonitorDto], sort: MonitorSort) {
+    match sort {
+        MonitorSort::Backend => {}
+        MonitorSort::Name => monitors.sort_by(|left, right| {
+            left.name
+                .to_lowercase()
+                .cmp(&right.name.to_lowercase())
+                .then_with(|| left.id.cmp(&right.id))
+        }),
+        MonitorSort::Status => monitors.sort_by_key(|monitor| {
+            let rank = if !monitor.enabled {
+                1
+            } else {
+                match &monitor.last_check {
+                    Some(check) if !check.ok => 0,
+                    Some(_) => 3,
+                    None => 2,
+                }
+            };
+            (rank, monitor.name.to_lowercase())
+        }),
+        MonitorSort::Latency => monitors.sort_by(|left, right| {
+            let latency = |monitor: &MonitorDto| {
+                monitor
+                    .last_check
+                    .as_ref()
+                    .map_or(0, |check| check.latency_ms)
+            };
+            latency(right)
+                .cmp(&latency(left))
+                .then_with(|| left.name.cmp(&right.name))
+        }),
+    }
+}
+
+/// Menú de acciones de una tarjeta de monitor.
+fn monitor_actions_menu(
+    ui: &mut Ui<'_>,
+    anchor: &cpui::Response,
+    monitor: &MonitorDto,
+) -> Option<Action> {
+    let mut action = None;
+    ui.dropdown_menu(anchor).children(|ui| {
+        if ui.menu_item("Ver detalle").icon(IconName::Eye).clicked() {
+            action = Some(Action::OpenMonitor(monitor.id));
+        }
+        if ui
+            .menu_item("Editar monitor")
+            .icon(IconName::Edit)
+            .clicked()
+        {
+            action = Some(Action::EditMonitorById(monitor.id));
+        }
+        if ui
+            .menu_item("Duplicar monitor")
+            .icon(IconName::Copy)
+            .clicked()
+        {
+            action = Some(Action::DuplicateMonitorById(monitor.id));
+        }
+        let (toggle_label, toggle_icon) = if monitor.enabled {
+            ("Pausar monitor", IconName::Pause)
+        } else {
+            ("Activar monitor", IconName::Play)
+        };
+        if ui.menu_item(toggle_label).icon(toggle_icon).clicked() {
+            action = Some(Action::ToggleMonitor {
+                id: monitor.id,
+                enabled: !monitor.enabled,
+            });
+        }
+        ui.menu_separator();
+        if ui
+            .menu_item("Eliminar monitor")
+            .icon(IconName::Trash)
+            .danger()
+            .clicked()
+        {
+            action = Some(Action::RequestDeleteMonitorById(monitor.id));
+        }
+    });
+    action
+}
+
+/// Etiqueta de estado del monitor (misma regla que el badge).
+fn monitor_status_label(monitor: &MonitorDto, checks: &[HeartbeatDto]) -> String {
+    let failures = checks.iter().take_while(|check| !check.ok).count();
+    if !monitor.enabled {
+        "Pausado".to_owned()
+    } else if monitor.last_check.is_none() {
+        "Sin datos".to_owned()
+    } else if failures == 0 {
+        "OK".to_owned()
+    } else if failures < usize::from(monitor.retries_down) {
+        format!("Fallo {failures}/{}", monitor.retries_down)
+    } else {
+        "CAÍDO".to_owned()
+    }
+}
+
+fn monitor_status_badge(ui: &mut Ui<'_>, monitor: &MonitorDto, checks: &[HeartbeatDto]) {
+    let failures = checks.iter().take_while(|check| !check.ok).count();
+    if !monitor.enabled {
+        ui.badge("pausado").warning();
+    } else if monitor.last_check.is_none() {
+        ui.badge("sin datos");
+    } else if failures == 0 {
+        ui.badge("OK").success();
+    } else if failures < usize::from(monitor.retries_down) {
+        ui.badge(format!("fallo {failures}/{}", monitor.retries_down))
+            .warning();
+    } else {
+        ui.badge("CAÍDO").danger();
+    }
+}
+
+fn uptime_percent_text(value: Option<f64>) -> String {
+    value.map_or_else(|| "—".to_owned(), |percent| format!("{percent:.2} %"))
+}
+
+/// Tarjetas de métricas del detalle: 2 columnas en móvil y `per_row` en escritorio.
+fn metric_cards(
+    ui: &mut Ui<'_>,
+    cards: &[(&str, String, Option<String>)],
+    narrow: bool,
+    per_row: usize,
+) {
+    let gap = 8.0;
+    let columns = if narrow { 2 } else { per_row };
+    let width = ((ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32).max(120.0);
+    for chunk in cards.chunks(columns) {
+        ui.row().w_fill().gap(gap).children(|ui| {
+            for (title, value, hint) in chunk {
+                ui.card().w(width).p(12).gap(2).children(|ui| {
+                    ui.text(*title).text_sm().muted();
+                    ui.text(value);
+                    if let Some(hint) = hint {
+                        ui.text(hint).text_sm().muted().truncate();
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn inline_metric(ui: &mut Ui<'_>, label: &str, value: String) {
+    ui.column().gap(2).children(|ui| {
+        ui.text(label).text_sm().muted();
+        ui.text(value);
+    });
+}
+
+fn section_heading(ui: &mut Ui<'_>, icon: IconName, title: &str) {
+    ui.row().items_center().gap(6).children(|ui| {
+        ui.icon(icon);
+        ui.text(title).text_sm().muted();
+    });
+}
+
+fn detail_config_card(ui: &mut Ui<'_>, monitor: &MonitorDto) {
+    ui.card().w_fill().p(14).gap(8).children(|ui| {
+        section_heading(ui, IconName::Settings, "Configuración");
+        config_row(ui, "Tipo", monitor.kind.clone());
+        ui.column().w_fill().gap(2).children(|ui| {
+            ui.text("Objetivo").text_sm().muted();
+            ui.text(&monitor.target).text_sm().truncate();
+        });
+        if monitor.kind == "http" {
+            config_row(ui, "Método", monitor.method.clone());
+            config_row(
+                ui,
+                "Status esperado",
+                monitor
+                    .expected_status
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "2xx/3xx".to_owned()),
+            );
+            if let Some(keyword) = &monitor.keyword {
+                config_row(ui, "Keyword", keyword.to_string());
+            }
+        }
+        config_row(ui, "Intervalo", format!("{} s", monitor.interval_s));
+        config_row(ui, "Timeout", format!("{} ms", monitor.timeout_ms));
+        config_row(
+            ui,
+            "Reintentos",
+            format!(
+                "{} fallos / {} éxitos",
+                monitor.retries_down, monitor.retries_up
+            ),
+        );
+        if monitor.has_headers {
+            config_row(ui, "Headers", "configurados".to_owned());
+        }
+    });
+}
+
+fn config_row(ui: &mut Ui<'_>, label: &str, value: String) {
+    ui.row().w_fill().items_center().gap(8).children(|ui| {
+        ui.text(label).text_sm().muted();
+        ui.spacer();
+        ui.text(value).text_sm().truncate();
+    });
 }
 
 /// Tarjetas de estadísticas: en fila si hay ancho, apiladas en móvil.
@@ -2055,7 +2688,6 @@ fn reports_header_row(ui: &mut Ui<'_>) {
             report_number_header(ui, "Up", REPORT_COUNT_WIDTH);
             report_number_header(ui, "Down", REPORT_COUNT_WIDTH);
             report_number_header(ui, "p50", REPORT_LATENCY_WIDTH);
-            report_number_header(ui, "p95", REPORT_LATENCY_WIDTH);
         });
 }
 
@@ -2118,7 +2750,6 @@ fn report_row(ui: &mut Ui<'_>, row: &DailyReportRowDto) {
             report_number(ui, row.checks_up.to_string(), REPORT_COUNT_WIDTH);
             report_number(ui, row.checks_down.to_string(), REPORT_COUNT_WIDTH);
             report_number(ui, latency_text(row.latency_p50_ms), REPORT_LATENCY_WIDTH);
-            report_number(ui, latency_text(row.latency_p95_ms), REPORT_LATENCY_WIDTH);
         });
 }
 
@@ -2146,9 +2777,6 @@ fn report_card(ui: &mut Ui<'_>, row: &DailyReportRowDto) {
                     .text_color(theme.danger);
                 ui.spacer();
                 ui.text(format!("p50 {}", latency_text(row.latency_p50_ms)))
-                    .text_sm()
-                    .muted();
-                ui.text(format!("p95 {}", latency_text(row.latency_p95_ms)))
                     .text_sm()
                     .muted();
             });
@@ -2202,7 +2830,7 @@ const REPORT_PROJECT_WIDTH: f32 = 108.0;
 const REPORT_UPTIME_WIDTH: f32 = 72.0;
 /// Ancho de las columnas de conteos (up/down).
 const REPORT_COUNT_WIDTH: f32 = 48.0;
-/// Ancho de las columnas de latencia (p50/p95).
+/// Ancho de la columna de latencia (p50).
 const REPORT_LATENCY_WIDTH: f32 = 64.0;
 
 #[cfg(test)]

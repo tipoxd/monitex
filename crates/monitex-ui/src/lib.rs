@@ -59,6 +59,8 @@ pub enum Screen {
     ForgotPassword,
     /// Panel de cuenta: cambiar contraseña y 2FA.
     Account,
+    /// Acerca de: autor, versión, enlaces y créditos.
+    About,
     /// Canales de notificación.
     Channels,
     /// Reportes diarios de uptime y latencia.
@@ -101,6 +103,19 @@ pub(crate) enum Action {
     },
     RefreshDetail,
     EditMonitor,
+    /// Abrir la pantalla «Acerca de».
+    OpenAbout,
+    /// Editar un monitor directamente desde la lista.
+    EditMonitorById(i64),
+    /// Duplicar un monitor desde la lista.
+    DuplicateMonitorById(i64),
+    /// Pedir confirmación para borrar un monitor desde la lista.
+    RequestDeleteMonitorById(i64),
+    /// Confirmar el borrado del monitor pendiente.
+    ConfirmDeleteMonitor {
+        /// Monitor.
+        id: i64,
+    },
     NewProject,
     SaveProject,
     NewMonitor,
@@ -241,6 +256,20 @@ impl DashboardView {
     }
 }
 
+/// Orden de los monitores en el dashboard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MonitorSort {
+    /// Orden devuelto por el backend.
+    #[default]
+    Backend,
+    /// Alfabético por nombre.
+    Name,
+    /// Caídos primero, luego pausados, sin datos y OK.
+    Status,
+    /// Mayor latencia primero.
+    Latency,
+}
+
 /// Estado del dashboard.
 #[derive(Debug, Default)]
 pub(crate) struct DashboardState {
@@ -254,6 +283,8 @@ pub(crate) struct DashboardState {
     pub only_failures: bool,
     /// Vista actual (lista o cuadrícula).
     pub view: DashboardView,
+    /// Orden de los monitores.
+    pub sort: MonitorSort,
 }
 
 /// Estado del formulario de recuperación de contraseña.
@@ -508,6 +539,10 @@ pub struct MonitexApp {
     pub(crate) drag: Option<DragState>,
     pub(crate) pending_move: Option<PendingMove>,
     pub(crate) pending_project_delete: Option<PendingProjectDelete>,
+    /// Monitor pendiente de confirmar borrado desde la lista.
+    pub(crate) pending_monitor_delete: Option<(i64, String)>,
+    /// Avatar del autor para «Acerca de».
+    pub(crate) author_avatar: Option<cpui::Bitmap>,
     /// Favicons ya cargados (o `None` si no tienen) por monitor.
     pub(crate) icons: HashMap<i64, Option<cpui::Bitmap>>,
     /// Peticiones de icono en curso.
@@ -571,6 +606,11 @@ impl MonitexApp {
             drag: None,
             pending_move: None,
             pending_project_delete: None,
+            pending_monitor_delete: None,
+            author_avatar: cpui::Bitmap::from_png(include_bytes!(
+                "../../../assets/branding/author.png"
+            ))
+            .ok(),
             icons: HashMap::new(),
             icons_loading: HashSet::new(),
             update: None,
@@ -647,6 +687,10 @@ impl MonitexApp {
         #[cfg(debug_assertions)]
         if std::env::var_os("MONITEX_DEV_GRID").is_some() {
             app.dash.view = DashboardView::Grid;
+        }
+        #[cfg(debug_assertions)]
+        if std::env::var_os("MONITEX_DEV_ABOUT").is_some() {
+            app.screen = Screen::About;
         }
         // Comprobación de actualización al arrancar (no bloquea la UI).
         app.last_update_check = Instant::now();
@@ -840,6 +884,7 @@ impl MonitexApp {
                 self.monitor_form.loading = false;
                 self.channel_form.loading = false;
                 self.monitor_form.pending_delete = false;
+                self.pending_monitor_delete = None;
                 self.channels.pending_delete = None;
                 self.drag = None;
                 self.pending_move = None;
@@ -1114,6 +1159,55 @@ impl MonitexApp {
                 self.monitor_form = MonitorFormState::from_monitor(&monitor);
                 self.screen = Screen::MonitorForm;
                 self.banner = None;
+            }
+            Action::EditMonitorById(monitor_id) => {
+                let Some(monitor) = self.dash.summary.as_ref().and_then(|summary| {
+                    summary
+                        .monitors
+                        .iter()
+                        .find(|monitor| monitor.id == monitor_id)
+                        .cloned()
+                }) else {
+                    return;
+                };
+                self.detail.monitor = Some(monitor.clone());
+                self.monitor_form = MonitorFormState::from_monitor(&monitor);
+                self.screen = Screen::MonitorForm;
+                self.banner = None;
+            }
+            Action::DuplicateMonitorById(monitor_id) => {
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.send(Command::DuplicateMonitor {
+                    session,
+                    monitor_id,
+                });
+            }
+            Action::RequestDeleteMonitorById(monitor_id) => {
+                let name = self
+                    .dash
+                    .summary
+                    .as_ref()
+                    .and_then(|summary| {
+                        summary
+                            .monitors
+                            .iter()
+                            .find(|monitor| monitor.id == monitor_id)
+                            .map(|monitor| monitor.name.clone())
+                    })
+                    .unwrap_or_else(|| format!("monitor #{monitor_id}"));
+                self.pending_monitor_delete = Some((monitor_id, name));
+            }
+            Action::ConfirmDeleteMonitor { id } => {
+                self.pending_monitor_delete = None;
+                let Some(session) = self.session() else {
+                    return;
+                };
+                self.send(Command::DeleteMonitor {
+                    session,
+                    monitor_id: id,
+                });
             }
             Action::NewProject => {
                 self.project_form = ProjectFormState::default();
@@ -1404,6 +1498,10 @@ impl MonitexApp {
                 self.forgot = ForgotState::default();
                 self.login.loading = false;
             }
+            Action::OpenAbout => {
+                self.screen = Screen::About;
+                self.banner = None;
+            }
             Action::OpenAccount => {
                 let Some(session) = self.session() else {
                     return;
@@ -1681,6 +1779,7 @@ impl App for MonitexApp {
             Screen::Login => self.login_ui(ui),
             Screen::ForgotPassword => self.forgot_password_ui(ui),
             Screen::Account => self.account_ui(ui),
+            Screen::About => self.about_ui(ui),
             Screen::Dashboard => self.dashboard_ui(ui),
             Screen::Detail => self.detail_ui(ui),
             Screen::Channels => self.channels_ui(ui),

@@ -96,6 +96,10 @@ pub fn router(state: AppState) -> Router {
             patch(routes::update_monitor).delete(routes::delete_monitor),
         )
         .route("/api/v1/monitors/{id}/icon", get(routes::monitor_icon))
+        .route(
+            "/api/v1/monitors/{id}/duplicate",
+            post(routes::duplicate_monitor),
+        )
         .route("/api/v1/monitors/{id}/checks", get(routes::monitor_checks))
         .route("/api/v1/monitors/{id}/stats", get(routes::monitor_stats))
         .route(

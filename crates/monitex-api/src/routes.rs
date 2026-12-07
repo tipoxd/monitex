@@ -372,6 +372,34 @@ pub async fn create_monitor(
     Ok(Json(monitor_dto(&state, &monitor).await?))
 }
 
+/// `POST /api/v1/monitors/{id}/duplicate`.
+///
+/// Copia la configuración del monitor (incluidos headers y canales asociados)
+/// con el sufijo ` (copia)` en el nombre.
+///
+/// # Errores
+/// 402 si no cabe en el plan; 404 si no existe o es de otra cuenta.
+pub async fn duplicate_monitor(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+) -> JsonResult<MonitorDto> {
+    let monitor = owned_monitor(&state, &ctx.account, id).await?;
+    let plan = state.store.plan(&ctx.account.plan_code).await?;
+    let current = state.store.count_monitors(ctx.account.id).await?;
+    ensure_quota("monitors", plan.max_monitors, current)?;
+
+    let mut copy = new_monitor_from(&monitor);
+    copy.name = format!("{} (copia)", monitor.name);
+    copy.validate(&plan)
+        .map_err(|error| ApiError::validation(error.to_string()))?;
+    let created = state.store.create_monitor(&copy).await?;
+    for channel_id in state.store.channels_for_monitor(monitor.id).await? {
+        state.store.link_channel(created.id, channel_id).await?;
+    }
+    Ok(Json(monitor_dto(&state, &created).await?))
+}
+
 /// `PATCH /api/v1/monitors/{id}`.
 ///
 /// # Errores

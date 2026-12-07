@@ -5,6 +5,29 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (0.1.19)
+
+- Rediseño del detalle de monitor con tarjetas de estado, último chequeo,
+  uptime, actividad reciente, latencia, incidentes y configuración lateral.
+- Menú **⋯** en cada tarjeta de monitor: ver detalle, editar, duplicar,
+  pausar/activar y eliminar, con iconos y confirmación de borrado.
+- **Duplicar monitor** en API/cliente/UI; copia configuración, headers y
+  canales asociados al mismo proyecto.
+- Ordenación del dashboard por nombre, estado o latencia, y selector de vista
+  lista/cuadrícula.
+- Arrastrar y soltar sobre toda la caja del proyecto, con fantasma que sigue
+  al puntero y sin aviso que desplace el layout.
+- Rediseño de la cabecera y barra de búsqueda: toolbar compacta, búsqueda de
+  ancho controlado y controles agrupados; adaptación móvil.
+- Pantalla **Acerca de** con avatar del autor, versión, enlaces web/GitHub
+  clicables con cursor de mano, correo y créditos.
+- Icono y metadatos incrustados en los `.exe` de Windows (cliente y servidor).
+- Eliminado p95 de la interfaz y de la tabla de reportes; el backend conserva
+  el campo para métricas internas.
+- Versión 0.1.19 / versionCode 21.
+
+## [0.1.18]
+
 ### Añadido (vista lista/cuadrícula, 0.1.18)
 
 - Botón junto a «Monitores por proyecto» para alternar **Lista** y

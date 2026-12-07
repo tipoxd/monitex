@@ -69,6 +69,13 @@ pub enum Command {
         /// Nuevo estado.
         enabled: bool,
     },
+    /// Duplicar un monitor.
+    DuplicateMonitor {
+        /// Sesión.
+        session: Session,
+        /// Monitor original.
+        monitor_id: i64,
+    },
     /// Editar un monitor.
     UpdateMonitor {
         /// Sesión.
@@ -512,6 +519,16 @@ async fn execute(command: Command) -> Vec<Event> {
                         "no se pudo eliminar el proyecto: {error}"
                     ))]
                 }
+            }
+        }
+        Command::DuplicateMonitor {
+            session,
+            monitor_id,
+        } => {
+            let api = client(&session);
+            match api.duplicate_monitor(monitor_id).await {
+                Ok(_) => refresh_dashboard(&api, "monitor duplicado").await,
+                Err(error) => vec![Event::Error(format!("no se pudo duplicar: {error}"))],
             }
         }
         Command::DeleteMonitor {
