@@ -205,6 +205,42 @@ impl Default for LoginState {
     }
 }
 
+/// Tipo de vista del dashboard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DashboardView {
+    /// Lista de tarjetas a ancho completo.
+    #[default]
+    List,
+    /// Cuadrícula de tarjetas compactas.
+    Grid,
+}
+
+impl DashboardView {
+    /// Alterna entre lista y cuadrícula.
+    pub(crate) fn toggle(self) -> Self {
+        match self {
+            Self::List => Self::Grid,
+            Self::Grid => Self::List,
+        }
+    }
+
+    /// Icono del botón que ofrece el *otro* modo.
+    pub(crate) fn toggle_icon(self) -> cpui::IconName {
+        match self {
+            Self::List => cpui::IconName::Modules,
+            Self::Grid => cpui::IconName::List,
+        }
+    }
+
+    /// Tooltip del botón que ofrece el *otro* modo.
+    pub(crate) fn toggle_tooltip(self) -> &'static str {
+        match self {
+            Self::List => "Ver como cuadrícula",
+            Self::Grid => "Ver como lista",
+        }
+    }
+}
+
 /// Estado del dashboard.
 #[derive(Debug, Default)]
 pub(crate) struct DashboardState {
@@ -216,6 +252,8 @@ pub(crate) struct DashboardState {
     pub project_filter: Option<i64>,
     /// Mostrar solo monitores con fallos o pausados.
     pub only_failures: bool,
+    /// Vista actual (lista o cuadrícula).
+    pub view: DashboardView,
 }
 
 /// Estado del formulario de recuperación de contraseña.
@@ -604,6 +642,11 @@ impl MonitexApp {
             {
                 app.dash.project_filter = Some(project);
             }
+        }
+        // Solo para capturas: vista de cuadrícula.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("MONITEX_DEV_GRID").is_some() {
+            app.dash.view = DashboardView::Grid;
         }
         // Comprobación de actualización al arrancar (no bloquea la UI).
         app.last_update_check = Instant::now();
@@ -1791,5 +1834,19 @@ mod tests {
         let banner = import_banner(&report);
         assert!(banner.contains("1 proyecto y 2 monitores importados (1 saltados)"));
         assert!(banner.contains("avisos: proyecto duplicado; monitor sin target"));
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::DashboardView;
+
+    #[test]
+    fn la_vista_del_dashboard_alterna() {
+        assert_eq!(DashboardView::List.toggle(), DashboardView::Grid);
+        assert_eq!(DashboardView::Grid.toggle(), DashboardView::List);
+        assert_eq!(DashboardView::default(), DashboardView::List);
+        assert_eq!(DashboardView::List.toggle_tooltip(), "Ver como cuadrícula");
+        assert_eq!(DashboardView::Grid.toggle_tooltip(), "Ver como lista");
     }
 }

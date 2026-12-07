@@ -8,10 +8,12 @@ use monitex_core::api_types::{DailyReportRowDto, MonitorDto, PlanInfoDto};
 
 use crate::format::{clock, date, latency};
 use crate::widgets::{
-    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, qr_code, skeleton,
-    skeleton_channels, skeleton_dashboard, skeleton_detail, sparkline,
+    ChannelRowAction, channel_row, check_row, incident_row, monitor_card, monitor_grid_card,
+    qr_code, skeleton, skeleton_channels, skeleton_dashboard, skeleton_detail, sparkline,
 };
-use crate::{Action, DragState, MonitexApp, PendingMove, PendingProjectDelete, ServerMode};
+use crate::{
+    Action, DashboardView, DragState, MonitexApp, PendingMove, PendingProjectDelete, ServerMode,
+};
 
 impl MonitexApp {
     pub(crate) fn login_ui(&mut self, ui: &mut Ui<'_>) {
@@ -119,6 +121,7 @@ impl MonitexApp {
         let mut search = self.dash.search.clone();
         let mut project_filter = self.dash.project_filter;
         let mut only_failures = self.dash.only_failures;
+        let mut view = self.dash.view;
         let project_options: Vec<(Option<i64>, String)> =
             std::iter::once((None, "Todos los proyectos".to_owned()))
                 .chain(
@@ -326,9 +329,21 @@ impl MonitexApp {
                         ui.select(&mut project_filter, &project_options).w_fill();
                         ui.checkbox(&mut only_failures, "Solo con fallos");
                     });
-                    ui.row().items_center().gap(6).children(|ui| {
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::List);
                         ui.text("Monitores por proyecto").text_sm().muted();
+                        ui.spacer();
+                        if ui
+                            .button("Vista")
+                            .small()
+                            .ghost()
+                            .icon_only()
+                            .tooltip(view.toggle_tooltip())
+                            .icon(view.toggle_icon())
+                            .clicked()
+                        {
+                            view = view.toggle();
+                        }
                     });
                     ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
                         let query = search.trim().to_lowercase();
@@ -442,20 +457,54 @@ impl MonitexApp {
                                             .text_sm()
                                             .muted();
                                     }
-                                    for monitor in &monitors {
-                                        let card = monitor_card(
-                                            ui,
-                                            monitor,
-                                            &project.name,
-                                            false,
-                                            narrow,
-                                            icons.get(&monitor.id).and_then(|icon| icon.as_ref()),
-                                        );
-                                        if card.open {
-                                            action = Some(Action::OpenMonitor(monitor.id));
+                                    if view == DashboardView::Grid {
+                                        let columns = if narrow { 2 } else { 3 };
+                                        let gap = 8.0;
+                                        let width = ((ui.available_width()
+                                            - gap * (columns as f32 - 1.0))
+                                            / columns as f32)
+                                            .max(140.0);
+                                        for chunk in monitors.chunks(columns) {
+                                            ui.row().w_fill().gap(gap).children(|ui| {
+                                                for monitor in chunk {
+                                                    let monitor = *monitor;
+                                                    let card = monitor_grid_card(
+                                                        ui,
+                                                        monitor,
+                                                        &project.name,
+                                                        width,
+                                                        icons
+                                                            .get(&monitor.id)
+                                                            .and_then(|icon| icon.as_ref()),
+                                                    );
+                                                    if card.open {
+                                                        action = Some(Action::OpenMonitor(monitor.id));
+                                                    }
+                                                    if card.handle.pressed() {
+                                                        pressed_monitor =
+                                                            Some((monitor.id, project.id));
+                                                    }
+                                                }
+                                            });
                                         }
-                                        if card.handle.pressed() {
-                                            pressed_monitor = Some((monitor.id, project.id));
+                                    } else {
+                                        for monitor in &monitors {
+                                            let card = monitor_card(
+                                                ui,
+                                                monitor,
+                                                &project.name,
+                                                false,
+                                                narrow,
+                                                icons
+                                                    .get(&monitor.id)
+                                                    .and_then(|icon| icon.as_ref()),
+                                            );
+                                            if card.open {
+                                                action = Some(Action::OpenMonitor(monitor.id));
+                                            }
+                                            if card.handle.pressed() {
+                                                pressed_monitor = Some((monitor.id, project.id));
+                                            }
                                         }
                                     }
                                 });
@@ -478,17 +527,49 @@ impl MonitexApp {
                                 ui.text("Sin proyecto").text_sm().muted();
                             });
                             ui.column().w_fill().pl(16).gap(8).children(|ui| {
-                                for monitor in &orphans {
-                                    let card = monitor_card(
-                                        ui,
-                                        monitor,
-                                        "—",
-                                        false,
-                                        narrow,
-                                        icons.get(&monitor.id).and_then(|icon| icon.as_ref()),
-                                    );
-                                    if card.open {
-                                        action = Some(Action::OpenMonitor(monitor.id));
+                                if view == DashboardView::Grid {
+                                    let columns = if narrow { 2 } else { 3 };
+                                    let gap = 8.0;
+                                    let width = ((ui.available_width()
+                                        - gap * (columns as f32 - 1.0))
+                                        / columns as f32)
+                                        .max(140.0);
+                                    for chunk in orphans.chunks(columns) {
+                                        ui.row().w_fill().gap(gap).children(|ui| {
+                                            for monitor in chunk {
+                                                let monitor = *monitor;
+                                                let card = monitor_grid_card(
+                                                    ui,
+                                                    monitor,
+                                                    "—",
+                                                    width,
+                                                    icons
+                                                        .get(&monitor.id)
+                                                        .and_then(|icon| icon.as_ref()),
+                                                );
+                                                if card.open {
+                                                    action = Some(Action::OpenMonitor(monitor.id));
+                                                }
+                                                if card.handle.pressed() {
+                                                    pressed_monitor =
+                                                        Some((monitor.id, monitor.project_id));
+                                                }
+                                            }
+                                        });
+                                    }
+                                } else {
+                                    for monitor in &orphans {
+                                        let card = monitor_card(
+                                            ui,
+                                            monitor,
+                                            "—",
+                                            false,
+                                            narrow,
+                                            icons.get(&monitor.id).and_then(|icon| icon.as_ref()),
+                                        );
+                                        if card.open {
+                                            action = Some(Action::OpenMonitor(monitor.id));
+                                        }
                                     }
                                 }
                             });
@@ -508,6 +589,7 @@ impl MonitexApp {
         self.dash.search = search;
         self.dash.project_filter = project_filter;
         self.dash.only_failures = only_failures;
+        self.dash.view = view;
         if let Some((project_id, name, monitors)) = delete_request {
             self.pending_project_delete = Some(PendingProjectDelete {
                 project_id,

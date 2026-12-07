@@ -40,7 +40,10 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
   Actualizar/Canales/Monitor y el resto en **Más**. Los iconos solo llevan
   tooltip y los elementos de menú tienen etiqueta textual; los objetivos
   táctiles no se solapan (mínimo WCAG 2.2 de 24 px, recomendado 44 px).
-- **Dashboard**: la lista ocupa todo el alto disponible y hace scroll; buscador
+- **Dashboard**: se puede alternar **Lista / Cuadrícula** (botón junto a
+  «Monitores por proyecto»); la cuadrícula usa 3 columnas en escritorio y 2 en
+  móvil, con tarjetas compactas que conservan el asa de arrastre y el botón
+  Detalle. La lista ocupa todo el alto disponible y hace scroll; buscador
   por nombre/URL, filtro por proyecto y “solo con fallos”. Al filtrar se
   expanden automáticamente las secciones con coincidencias.
 - **Detalle de monitor**: uptime 24 h/7 d/30 d, latencia media/p95/mín/máx,

@@ -277,6 +277,72 @@ pub fn monitor_card(
     }
 }
 
+/// Tarjeta compacta de un monitor para la vista de cuadrícula.
+pub fn monitor_grid_card(
+    ui: &mut Ui<'_>,
+    monitor: &MonitorDto,
+    project_name: &str,
+    width: f32,
+    favicon: Option<&Bitmap>,
+) -> MonitorCard {
+    let theme = ui.theme();
+    let type_icon = monitor_kind_icon(monitor);
+    let mut handle: Option<Response> = None;
+    let (open, response) = ui
+        .column()
+        .w(width)
+        .h(178.0)
+        .p(12)
+        .gap(6)
+        .rounded(10)
+        .bg(theme.surface)
+        .children_with_response(|ui| {
+            let mut open = false;
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                let (_, drag_response) = ui
+                    .row()
+                    .w(28)
+                    .h(28)
+                    .p(6)
+                    .rounded(6)
+                    .items_center()
+                    .justify_center()
+                    .children_with_response(|ui| {
+                        ui.icon(IconName::GripVertical);
+                    });
+                ui.tooltip(&drag_response, "Mantén y arrastra para mover de proyecto");
+                handle = Some(drag_response);
+                status_dot(ui, monitor.last_check.as_ref());
+                if let Some(favicon) = favicon {
+                    ui.image(favicon).size(18, 18);
+                } else {
+                    ui.icon(type_icon);
+                }
+                ui.spacer();
+                badge_monitor(ui, monitor);
+            });
+            ui.text(&monitor.name).truncate();
+            ui.text(project_name).text_sm().muted().truncate();
+            ui.text(&monitor.target).text_sm().muted().truncate();
+            ui.spacer();
+            if ui
+                .button("Detalle")
+                .small()
+                .w_fill()
+                .icon(IconName::ArrowRight)
+                .clicked()
+            {
+                open = true;
+            }
+            open
+        });
+    MonitorCard {
+        open,
+        response,
+        handle: handle.unwrap_or(response),
+    }
+}
+
 fn badge_monitor(ui: &mut Ui<'_>, monitor: &MonitorDto) {
     if !monitor.enabled {
         ui.badge("pausado").warning();

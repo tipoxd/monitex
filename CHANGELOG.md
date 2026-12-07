@@ -5,6 +5,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (vista lista/cuadrícula, 0.1.18)
+
+- Botón junto a «Monitores por proyecto» para alternar **Lista** y
+  **Cuadrícula**; la cuadrícula usa 3 columnas en escritorio y 2 en móvil.
+- Tarjetas compactas con asa de arrastre, estado, icono, nombre, proyecto,
+  target y botón Detalle; tooltip accesible en el botón de vista.
+- Versión 0.1.18 / versionCode 20.
+
 ### Añadido (gobierno del repositorio)
 
 - Ruleset recomendado para `main` (`.github/rulesets/main.json`) y script
