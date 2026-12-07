@@ -2277,11 +2277,6 @@ impl MonitexApp {
                                 .text_sm()
                                 .muted();
                                 ui.text(
-                                    "Inspirado en la simplicidad de UptimeRobot y otras herramientas de monitorización.",
-                                )
-                                .text_sm()
-                                .muted();
-                                ui.text(
                                     "Gracias a la comunidad de software libre por las librerías que hacen posible este proyecto.",
                                 )
                                 .text_sm()

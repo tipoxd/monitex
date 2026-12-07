@@ -5,6 +5,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Corregido (0.1.20)
+
+- Acerca de: eliminada la mención a UptimeRobot de los créditos.
+- Versión 0.1.20 / versionCode 22.
+
 ### Añadido (0.1.19)
 
 - Rediseño del detalle de monitor con tarjetas de estado, último chequeo,
