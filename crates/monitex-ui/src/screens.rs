@@ -7,6 +7,7 @@ use monitex_core::BRANDING;
 use monitex_core::api_types::{DailyReportRowDto, HeartbeatDto, MonitorDto, PlanInfoDto};
 
 use crate::format::{age, date, latency};
+use crate::preferences::ThemePreference;
 use crate::widgets::{
     ChannelRowAction, channel_row, check_row, incident_row, monitor_card, monitor_grid_card,
     qr_code, skeleton, skeleton_channels, skeleton_dashboard, skeleton_detail, sparkline,
@@ -125,6 +126,7 @@ impl MonitexApp {
         let mut only_failures = self.dash.only_failures;
         let mut view = self.dash.view;
         let mut sort = self.dash.sort;
+        let current_theme = self.theme;
         let project_options: Vec<(Option<i64>, String)> =
             std::iter::once((None, "Todos los proyectos".to_owned()))
                 .chain(
@@ -199,6 +201,9 @@ impl MonitexApp {
                     {
                         action = Some(Action::NewMonitor);
                     }
+                    if let Some(theme_action) = theme_menu(ui, current_theme) {
+                        action = Some(theme_action);
+                    }
                     let more = ui
                         .button("Más")
                         .small()
@@ -246,6 +251,9 @@ impl MonitexApp {
                     }
                     if ui.button("Canales").small().icon(IconName::Bell).clicked() {
                         action = Some(Action::OpenChannels);
+                    }
+                    if let Some(theme_action) = theme_menu(ui, current_theme) {
+                        action = Some(theme_action);
                     }
                     if ui
                         .button("Monitor")
@@ -2402,6 +2410,31 @@ fn sort_monitors(monitors: &mut [&MonitorDto], sort: MonitorSort) {
                 .then_with(|| left.name.cmp(&right.name))
         }),
     }
+}
+
+/// Botón de tema con menú Sistema / Claro / Oscuro.
+fn theme_menu(ui: &mut Ui<'_>, current: ThemePreference) -> Option<Action> {
+    let button = ui
+        .button("Tema")
+        .small()
+        .ghost()
+        .icon_only()
+        .tooltip(format!("Tema: {}", current.label()))
+        .icon(current.icon())
+        .response();
+    let mut action = None;
+    ui.dropdown_menu(&button).children(|ui| {
+        for option in ThemePreference::ALL {
+            if ui
+                .menu_item(format!("Tema: {}", option.label()))
+                .icon(option.icon())
+                .clicked()
+            {
+                action = Some(Action::SetTheme(option));
+            }
+        }
+    });
+    action
 }
 
 /// Menú de acciones de una tarjeta de monitor.

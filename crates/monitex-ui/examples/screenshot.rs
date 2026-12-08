@@ -21,7 +21,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or((1100.0, 760.0));
     let mut app = MonitexApp::new();
     let mut target = Offscreen::new(width, height, 1.0)?;
-    let mut context = Context::new(Theme::dark());
+    // Para capturar el tema claro sin esperar el fundido de CPUI.
+    let initial_theme = if std::env::var_os("MONITEX_SHOT_LIGHT").is_some() {
+        Theme::light()
+    } else {
+        Theme::dark()
+    };
+    let mut context = Context::new(initial_theme);
 
     let first_frame_only = std::env::var_os("MONITEX_SHOT_FIRST_FRAME").is_some();
     let deadline = Instant::now() + Duration::from_secs(6);

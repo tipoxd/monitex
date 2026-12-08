@@ -22,6 +22,7 @@
 //! ```
 
 pub mod format;
+pub mod preferences;
 pub mod screens;
 pub mod session;
 pub mod update;
@@ -42,6 +43,7 @@ use monitex_core::api_types::{
 };
 use monitex_core::transfer::ImportReport;
 
+use preferences::ThemePreference;
 use session::Session;
 use update::UpdateInfo;
 use worker::{Command, Event, SavedTarget};
@@ -105,6 +107,8 @@ pub(crate) enum Action {
     EditMonitor,
     /// Abrir la pantalla «Acerca de».
     OpenAbout,
+    /// Cambiar el tema de la interfaz.
+    SetTheme(ThemePreference),
     /// Editar un monitor directamente desde la lista.
     EditMonitorById(i64),
     /// Duplicar un monitor desde la lista.
@@ -541,6 +545,8 @@ pub struct MonitexApp {
     pub(crate) pending_project_delete: Option<PendingProjectDelete>,
     /// Monitor pendiente de confirmar borrado desde la lista.
     pub(crate) pending_monitor_delete: Option<(i64, String)>,
+    /// Preferencia de tema (sistema por defecto).
+    pub(crate) theme: ThemePreference,
     /// Avatar del autor para «Acerca de».
     pub(crate) author_avatar: Option<cpui::Bitmap>,
     /// Favicons ya cargados (o `None` si no tienen) por monitor.
@@ -607,6 +613,7 @@ impl MonitexApp {
             pending_move: None,
             pending_project_delete: None,
             pending_monitor_delete: None,
+            theme: preferences::load_theme(),
             author_avatar: cpui::Bitmap::from_png(include_bytes!(
                 "../../../assets/branding/author.png"
             ))
@@ -691,6 +698,14 @@ impl MonitexApp {
         #[cfg(debug_assertions)]
         if std::env::var_os("MONITEX_DEV_ABOUT").is_some() {
             app.screen = Screen::About;
+        }
+        #[cfg(debug_assertions)]
+        if let Ok(theme) = std::env::var("MONITEX_DEV_THEME") {
+            app.theme = match theme.as_str() {
+                "light" => ThemePreference::Light,
+                "dark" => ThemePreference::Dark,
+                _ => ThemePreference::System,
+            };
         }
         // Comprobación de actualización al arrancar (no bloquea la UI).
         app.last_update_check = Instant::now();
@@ -1498,6 +1513,10 @@ impl MonitexApp {
                 self.forgot = ForgotState::default();
                 self.login.loading = false;
             }
+            Action::SetTheme(theme) => {
+                self.theme = theme;
+                preferences::save_theme(theme);
+            }
             Action::OpenAbout => {
                 self.screen = Screen::About;
                 self.banner = None;
@@ -1710,6 +1729,7 @@ fn import_banner(report: &ImportReport) -> String {
 
 impl App for MonitexApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        ui.set_appearance(self.theme.appearance());
         if let Ok(mut slot) = self.waker_slot.lock() {
             *slot = Some(ui.waker());
         }

@@ -7,6 +7,13 @@ que se usará en móvil (F6/F7): vive en `monitex-ui`, no en la app de escritori
 |---|---|
 | ![Dashboard](../assets/f4-dashboard.png) | ![Dashboard móvil](../assets/mobile-dashboard.png) |
 
+## Tema claro/oscuro
+
+El botón de tema de la cabecera del dashboard permite **Sistema**, **Claro** u
+**Oscuro**. La preferencia se guarda en `preferences.json`, junto a
+`session.json`, y se aplica al arrancar. Si no hay preferencia guardada, la app
+sigue el tema del sistema operativo.
+
 ## Arranque
 
 ```bash

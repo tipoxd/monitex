@@ -5,6 +5,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (tema claro/oscuro)
+
+- Botón de tema en la cabecera del dashboard con opciones **Sistema**,
+  **Claro** y **Oscuro**.
+- La preferencia se guarda en `preferences.json` (0600) y se restaura al
+  abrir la app; por defecto sigue el tema del sistema operativo.
+
 ### Corregido (0.1.20)
 
 - Acerca de: eliminada la mención a UptimeRobot de los créditos.
