@@ -60,19 +60,19 @@ url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 clap = { version = "4", features = ["derive", "env"] }
-base64 = "0.22"
-qrcode = { version = "0.14", default-features = false }
+base64 = "0.23"
+qrcode = { version = "0.15", default-features = false }
 flate2 = "1"
 tar = "0.4"
-zip = { version = "2", default-features = false, features = ["deflate"] }
-chacha20poly1305 = "0.10"
-rand = "0.8"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+chacha20poly1305 = "0.11"
+rand = "0.10"
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport"] }
 axum = "0.8"
-argon2 = "0.5"
-sha2 = "0.10"
-hmac = "0.12"
-sha1 = "0.10"
+argon2 = "0.6"
+sha2 = "0.11"
+hmac = "0.13"
+sha1 = "0.11"
 data-encoding = "2"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
@@ -81,9 +81,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Build de branding
-toml = "0.8"
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+toml = "1.2"
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 metrics-process = "2"
 subtle = "2"
 winresource = "0.1"
