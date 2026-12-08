@@ -55,6 +55,9 @@ La app guarda la sesión en `~/.config/monitex/session.json` con permisos `0600`
   Detalle. La lista ocupa todo el alto disponible y hace scroll; buscador
   por nombre/URL, filtro por proyecto y “solo con fallos”. Al filtrar se
   expanden automáticamente las secciones con coincidencias.
+- **Android**: tipografía y controles escalados (16.5 px lógicos), cabecera
+  móvil compacta y menús táctiles; la app sigue el tema del sistema por defecto.
+
 - **Detalle de monitor**: uptime 24 h/7 d/30 d, latencia media/mín/máx,
   chequeos 24 h, incidentes 30 d, gráfica de latencia con resumen textual y
   tabla de chequeos con etiquetas. En móvil las tarjetas pasan a 2 columnas.

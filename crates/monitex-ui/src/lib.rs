@@ -234,6 +234,31 @@ pub(crate) enum DashboardView {
     Grid,
 }
 
+impl MonitorSort {
+    /// Todas las opciones, en el orden del menú.
+    pub const ALL: [Self; 4] = [Self::Backend, Self::Name, Self::Status, Self::Latency];
+
+    /// Nombre visible.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Backend => "Predeterminado",
+            Self::Name => "Nombre",
+            Self::Status => "Estado",
+            Self::Latency => "Latencia",
+        }
+    }
+
+    /// Icono del menú.
+    pub fn icon(self) -> cpui::IconName {
+        match self {
+            Self::Backend => cpui::IconName::List,
+            Self::Name => cpui::IconName::Sort,
+            Self::Status => cpui::IconName::Alert,
+            Self::Latency => cpui::IconName::Clock,
+        }
+    }
+}
+
 impl DashboardView {
     /// Alterna entre lista y cuadrícula.
     pub(crate) fn toggle(self) -> Self {

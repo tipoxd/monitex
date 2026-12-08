@@ -5,6 +5,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido (0.1.21)
+
+- Tema claro/oscuro con preferencia persistida y opción Sistema por defecto.
+- Android: tipografía/controles escalados a 16.5 px lógicos para que la APK se
+  sienta más nativa en el teléfono; cabecera móvil compacta y menú de orden.
+
 ### Añadido (tema claro/oscuro)
 
 - Botón de tema en la cabecera del dashboard con opciones **Sistema**,

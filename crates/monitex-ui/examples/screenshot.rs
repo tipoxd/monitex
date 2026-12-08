@@ -28,6 +28,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Theme::dark()
     };
     let mut context = Context::new(initial_theme);
+    if let Ok(size) = std::env::var("MONITEX_SHOT_FONT_SIZE")
+        && let Ok(size) = size.parse::<f32>()
+    {
+        context.set_themes(
+            Theme::light().with_font_size(size),
+            Theme::dark().with_font_size(size),
+        );
+    }
 
     let first_frame_only = std::env::var_os("MONITEX_SHOT_FIRST_FRAME").is_some();
     let deadline = Instant::now() + Duration::from_secs(6);

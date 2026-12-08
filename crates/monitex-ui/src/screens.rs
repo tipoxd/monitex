@@ -177,11 +177,6 @@ impl MonitexApp {
                     ui.heading(BRANDING.product_name);
                     if narrow {
                         ui.text(&email).text_sm().muted();
-                        if let Some(summary) = &summary {
-                            ui.row().items_center().gap(6).children(|ui| {
-                                plan_badges(ui, &summary.plan);
-                            });
-                        }
                     } else {
                         ui.text(format_args!("{email} · {server}"))
                             .text_sm()
@@ -342,19 +337,23 @@ impl MonitexApp {
                             .muted();
                         }
                         ui.spacer();
-                        if !narrow {
+                        if narrow {
+                            if let Some(new_sort) = sort_menu(ui, sort) {
+                                sort = new_sort;
+                            }
+                        } else {
                             ui.text("Orden").text_sm().muted();
+                            ui.select(
+                                &mut sort,
+                                &[
+                                    (MonitorSort::Backend, "Predeterminado"),
+                                    (MonitorSort::Name, "Nombre"),
+                                    (MonitorSort::Status, "Estado"),
+                                    (MonitorSort::Latency, "Latencia"),
+                                ],
+                            )
+                            .w(160.0);
                         }
-                        ui.select(
-                            &mut sort,
-                            &[
-                                (MonitorSort::Backend, "Predeterminado"),
-                                (MonitorSort::Name, "Nombre"),
-                                (MonitorSort::Status, "Estado"),
-                                (MonitorSort::Latency, "Latencia"),
-                            ],
-                        )
-                        .w(if narrow { 178.0 } else { 160.0 });
                         if ui
                             .button("Vista")
                             .small()
@@ -2410,6 +2409,27 @@ fn sort_monitors(monitors: &mut [&MonitorDto], sort: MonitorSort) {
                 .then_with(|| left.name.cmp(&right.name))
         }),
     }
+}
+
+/// Menú compacto de orden para pantallas estrechas.
+fn sort_menu(ui: &mut Ui<'_>, current: MonitorSort) -> Option<MonitorSort> {
+    let button = ui
+        .button("Orden")
+        .small()
+        .ghost()
+        .icon_only()
+        .tooltip(format!("Orden: {}", current.label()))
+        .icon(IconName::Sort)
+        .response();
+    let mut chosen = None;
+    ui.dropdown_menu(&button).children(|ui| {
+        for option in MonitorSort::ALL {
+            if ui.menu_item(option.label()).icon(option.icon()).clicked() {
+                chosen = Some(option);
+            }
+        }
+    });
+    chosen
 }
 
 /// Botón de tema con menú Sistema / Claro / Oscuro.
